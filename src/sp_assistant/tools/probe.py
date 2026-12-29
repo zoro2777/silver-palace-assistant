@@ -6,6 +6,7 @@ import time
 from dataclasses import asdict, dataclass
 
 from sp_assistant.core.context import SPContext
+from sp_assistant.core.paths import get_captures_dir
 from sp_assistant.core.resolution import BASE_HEIGHT, BASE_WIDTH
 from sp_assistant.core.vision import save_image_safe
 
@@ -82,7 +83,7 @@ def run_environment_probe(ctx: SPContext, save_capture: bool = True) -> ProbeRep
         if mean_luma < 1.0 and not ctx.dry_run:
             notes.append("截屏平均亮度 < 1.0（疑似黑屏）：请尝试切换游戏为无边框/窗口模式。")
         if save_capture:
-            out_dir = ctx.project_root / "captures"
+            out_dir = get_captures_dir(ctx.project_root)
             out_file = out_dir / f"probe_{time.strftime('%Y%m%d_%H%M%S')}.png"
             save_image_safe(frame, out_file, mask_uid=True)
             capture_path_str = str(out_file)

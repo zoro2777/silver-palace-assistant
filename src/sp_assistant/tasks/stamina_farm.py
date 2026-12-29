@@ -102,6 +102,15 @@ class StaminaFarmTask(Operation):
             else:
                 self.ctx.click_area("stamina_domains", "培养目标首个前往按钮", wait_sec=1.0)
 
+        if not self.ctx.dry_run:
+            # 1. Click 快速移动 on map sidebar -> wait teleport -> 0.25s W + F -> click 进入历练
+            self.ctx.click_area("stamina_domains", "大地图快速移动按钮", wait_sec=5.5)
+            self.ctx.controller.key_press("w", hold_sec=0.25)
+            self.ctx.sleep(0.25)
+            self.ctx.controller.key_press("f", hold_sec=0.08)
+            self.ctx.sleep(1.4)
+            self.ctx.click_area("stamina_domains", "进入历练按钮", wait_sec=3.5)
+
         self.ctx.current_screen = "battle"
         battle_op = AutoBattleOperator(self.ctx, self.combat_repo, team_id=cfg.team_id)
 
@@ -115,12 +124,22 @@ class StaminaFarmTask(Operation):
                     f"[体力][Dry-Run] 仿真完成：{summary.total_inputs} 次输入，{summary.loops_completed} 轮循环"
                 )
             else:
-                def _is_victory() -> bool:
-                    area = self.ctx.screen_registry.get_area("battle", "战斗胜利结算标题")
-                    res = self.ctx.vision.find_text(self.ctx.controller.capture(), area.rect, area.text)
-                    return res.found
+                last_check = [0.0]
 
-                battle_op.run_live(max_seconds=120.0, is_victory_fn=_is_victory)
+                def _is_victory(lc: list[float] = last_check) -> bool:
+                    import time as _t
+
+                    now = _t.perf_counter()
+                    if now - lc[0] < 4.5:
+                        return False
+                    lc[0] = now
+                    self.ctx.controller.key_press("w", hold_sec=0.3)
+                    obj_area = self.ctx.screen_registry.get_area("battle", "战斗目标进度区")
+                    hits = self.ctx.vision.ocr_rect(self.ctx.controller.capture(), obj_area.rect)
+                    obj_txt = " ".join(t for t, _, _ in hits)
+                    return "击败所有" not in obj_txt
+
+                battle_op.run_live(max_seconds=140.0, is_victory_fn=_is_victory)
 
             self.ctx.click_area("battle", "领奖交互提示", wait_sec=0.5)
             self.ctx.log(f"[体力] 自动领取奖励：{mult_label}")

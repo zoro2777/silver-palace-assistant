@@ -34,6 +34,12 @@ area_list:
     pc_rect: [1050, 610, 1215, 672]
     text: 确认
     calibrated: true
+  - area_name: 事务所互动选项
+    id_mark: false
+    pc_rect: [1045, 500, 1125, 550]
+    text: 互动
+    key_shortcut: f
+    calibrated: true
   - area_name: 返回事务所赠礼取消按钮
     id_mark: false
     pc_rect: [705, 610, 870, 672]

@@ -2,27 +2,42 @@ screen_id: battle
 screen_name: 实时战斗画面
 pc_alt: false
 area_list:
+  - area_name: 战斗目标进度区
+    id_mark: true
+    pc_rect: [65, 245, 310, 295]
+    text: 击败所有
+    lcs_percent: 0.6
+    calibrated: true
+  - area_name: 战斗倒计时区
+    id_mark: false
+    pc_rect: [890, 155, 1030, 200]
+    text: ""
+    calibrated: true
+  - area_name: 战技E按键区
+    id_mark: false
+    pc_rect: [1175, 950, 1260, 1005]
+    text: E
+    calibrated: true
+  - area_name: 绝技Q按键区
+    id_mark: false
+    pc_rect: [1635, 970, 1685, 1010]
+    text: Q
+    calibrated: true
+  - area_name: 血条数值区
+    id_mark: false
+    pc_rect: [915, 995, 1015, 1020]
+    text: ""
+    calibrated: true
   - area_name: 战斗胜利结算标题
     id_mark: false
     pc_rect: [720, 120, 1200, 240]
     text: 挑战成功
     calibrated: false
-  - area_name: 战斗失败标题
-    id_mark: false
-    pc_rect: [720, 120, 1200, 240]
-    text: 挑战失败
-    calibrated: false
   - area_name: 领奖交互提示
     id_mark: false
-    pc_rect: [1120, 500, 1460, 620]
-    text: 领取奖励
+    pc_rect: [1040, 500, 1300, 620]
+    text: 领取
     key_shortcut: f
-    calibrated: false
-  - area_name: 反应釜与技能栏区
-    id_mark: true
-    pc_rect: [1380, 860, 1890, 1055]
-    text: ""
-    template_path: battle/skill_bar_anchor.png
     calibrated: false
   - area_name: 返回副本结算
     id_mark: false

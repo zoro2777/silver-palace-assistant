@@ -60,6 +60,16 @@ area_list:
     text: 前往
     goto_list: [battle]
     calibrated: true
+  - area_name: 大地图快速移动按钮
+    id_mark: false
+    pc_rect: [1560, 962, 1695, 1015]
+    text: 快速移动
+    calibrated: true
+  - area_name: 进入历练按钮
+    id_mark: false
+    pc_rect: [1605, 962, 1740, 1015]
+    text: 进入历练
+    calibrated: true
   - area_name: 城中漫游页签
     id_mark: false
     pc_rect: [330, 215, 470, 265]

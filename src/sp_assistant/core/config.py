@@ -8,6 +8,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, Field
 
+from sp_assistant.core.paths import get_bundle_root, get_config_root
+
 
 class WindowSettings(BaseModel):
     window_keywords: list[str] = Field(default_factory=lambda: ["SilverPalace", "白银之城", "Silver Palace"])
@@ -173,13 +175,16 @@ class AppProfile(BaseModel):
 
 
 class ConfigManager:
-    """Loads/saves multi-instance YAML profiles with safe defaults."""
+    """Loads/saves multi-instance YAML profiles with safe defaults (supports frozen .exe)."""
 
     def __init__(self, project_root: Path, instance_id: str = "01") -> None:
         self.project_root = project_root
         self.instance_id = instance_id
-        self.default_template = project_root / "config" / "profiles" / "default.yml"
-        self.profile_path = project_root / "config" / instance_id / "profile.yml"
+        bundle_template = get_bundle_root() / "config" / "profiles" / "default.yml"
+        local_template = project_root / "config" / "profiles" / "default.yml"
+        self.default_template = local_template if local_template.exists() else bundle_template
+        cfg_root = get_config_root(project_root)
+        self.profile_path = cfg_root / instance_id / "profile.yml"
 
     def load(self) -> AppProfile:
         if self.profile_path.exists():

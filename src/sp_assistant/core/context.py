@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from sp_assistant.core.config import AppProfile, ConfigManager
+from sp_assistant.core.paths import get_assets_dir, get_runtime_root
 from sp_assistant.core.screen import RouteStep, ScreenRegistry
 from sp_assistant.core.vision import VisionEngine
 from sp_assistant.core.win_controller import (
@@ -18,12 +19,8 @@ from sp_assistant.core.win_controller import (
 
 
 def find_project_root() -> Path:
-    """Locate project root containing assets/ and pyproject.toml."""
-    cur = Path(__file__).resolve()
-    for parent in [cur.parent, *cur.parents]:
-        if (parent / "assets" / "game_data").exists():
-            return parent
-    return Path.cwd()
+    """Locate runtime project root (executable dir when frozen, repo root in dev)."""
+    return get_runtime_root()
 
 
 class SPContext:
@@ -48,7 +45,7 @@ class SPContext:
         self._pause_event = threading.Event()
         self.current_screen: str = "world"
 
-        self.assets_dir = self.project_root / "assets"
+        self.assets_dir = get_assets_dir(project_root)
         self.screen_registry = ScreenRegistry(self.assets_dir / "game_data" / "screen_info")
         self.vision = VisionEngine(templates_dir=self.assets_dir / "templates")
 

@@ -25,6 +25,17 @@ area_list:
     text: 希尔伯特旅馆
     goto_list: [battle]
     calibrated: true
+  - area_name: 旅馆门前交互提示
+    id_mark: false
+    pc_rect: [1050, 540, 1200, 590]
+    text: 希尔伯特旅馆
+    key_shortcut: f
+    calibrated: true
+  - area_name: 每周报酬功绩进度区
+    id_mark: false
+    pc_rect: [1545, 735, 1775, 840]
+    text: 功绩进度
+    calibrated: true
   - area_name: 积分兑换入口
     id_mark: false
     pc_rect: [360, 740, 485, 795]

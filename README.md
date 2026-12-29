@@ -20,24 +20,32 @@
 
 ## 快速开始
 
-```powershell
-# 1. 创建环境并安装依赖（推荐 uv）
-uv sync --extra dev
+### 方式一：直接双击 `.exe` 启动（推荐）
 
-# 可选：安装本地 OCR（RapidOCR）
-uv sync --extra ocr --extra dev
+运行过一次打包脚本后，直接双击即可打开无黑框 Fluent 桌面界面（自带管理员权限清单，支持自动识别 `1600×900` / `1920×1080` 窗口）：
+```
+dist\SilverPalaceAssistant\SilverPalaceAssistant.exe
+```
+
+如需自行重新打包 `.exe`：
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
+```
+
+### 方式二：开发者模式（`uv`）
+
+```powershell
+# 1. 创建环境并安装依赖（推荐 uv，含本地 OCR）
+uv sync --python 3.12 --python-preference only-managed --extra ocr --extra dev
 
 # 2. 启动桌面 GUI
-uv run sp-assistant gui
+.\.venv\Scripts\sp-assistant.exe gui
 
-# 3. 运行 Phase 0 实机环境探针（确认 1080p 窗口、权限与截图是否正常）
-uv run sp-assistant probe --json
+# 3. 运行 Phase 0 实机环境探针（所有截图自动涂黑左下角 UID）
+.\.venv\Scripts\sp-assistant.exe probe --json
 
 # 4. 离线验证社区排轴（无需启动游戏）
-uv run sp-assistant combat-sim --team burn_break_afu --seconds 15 --json
-
-# 5. 运行一条龙（加 --dry-run 可离线演练完整任务流程）
-uv run sp-assistant run one_dragon --dry-run --json
+.\.venv\Scripts\sp-assistant.exe combat-sim --team cinderella_kulaidi_sustain --seconds 15 --json
 ```
 
 ## 从 0 校准到实机运行（下一步清单）
