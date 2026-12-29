@@ -1,50 +1,100 @@
 domains:
+  # 日常筹备（30精力单倍 / 60精力双倍）
   - domain_id: exp_domain
-    name: 侦探历练·角色经验本
+    name: 实战锻炼（阅历提升材料）
     category: exp
-    stamina_cost_1x: 20
-    stamina_cost_2x: 40
-    screen_tab_text: 角色经验
-    description: 产出角色升级经验材料
-  - domain_id: ascension_fire_domain
-    name: 反应釜试炼·燃烧突破本
-    category: ascension
-    stamina_cost_1x: 20
-    stamina_cost_2x: 40
-    screen_tab_text: 燃烧突破
-    description: 产出阿芙等火/燃烧属性角色突破材料
-  - domain_id: ascension_silver_domain
-    name: 液态白银·高阶突破本
-    category: ascension
-    stamina_cost_1x: 20
-    stamina_cost_2x: 40
-    screen_tab_text: 白银突破
-    description: 产出灰姑娘/主角等核心角色突破材料
-  - domain_id: skill_domain
-    name: 档案研习·技能升级本
-    category: skill
-    stamina_cost_1x: 20
-    stamina_cost_2x: 40
-    screen_tab_text: 技能素材
-    description: 产出角色战技/绝技/奇袭升级素材
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 实战锻炼
+    category_tab_area: 日常筹备分类
+    description: 产出角色阅历经验提升材料
   - domain_id: motivation_domain
-    name: 武器工坊·动机卡强化本
+    name: 动机分析（动机升级材料）
     category: motivation_card
-    stamina_cost_1x: 20
-    stamina_cost_2x: 40
-    screen_tab_text: 动机卡
-    description: 产出专武/动机卡突破与强化材料
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 动机分析
+    category_tab_area: 日常筹备分类
+    description: 产出武器/动机卡升级强化材料
+  - domain_id: currency_domain
+    name: 资金筹集（盎司）
+    category: currency
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 资金筹集
+    category_tab_area: 日常筹备分类
+    description: 产出通用货币盎司
+  # 潜质探索（属性突破材料）
+  - domain_id: ascension_fire_domain
+    name: 燃烧实验（潜质突破-燃烧）
+    category: ascension
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 燃烧实验
+    category_tab_area: 潜质探索分类
+    description: 产出燃烧属性潜质突破材料
+  - domain_id: ascension_condense_domain
+    name: 凝结实验（潜质突破-凝结）
+    category: ascension
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 凝结实验
+    category_tab_area: 潜质探索分类
+    description: 产出凝结属性潜质突破材料
+  - domain_id: ascension_electric_domain
+    name: 电激实验（潜质突破-电激）
+    category: ascension
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 电激实验
+    category_tab_area: 潜质探索分类
+    description: 产出电激属性潜质突破材料
+  - domain_id: ascension_gravity_domain
+    name: 重力实验（潜质突破-重力）
+    category: ascension
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 重力实验
+    category_tab_area: 潜质探索分类
+    description: 产出重力属性潜质突破材料
+  - domain_id: ascension_silver_domain
+    name: 纯化实验（潜质突破-纯化）
+    category: ascension
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 纯化实验
+    category_tab_area: 潜质探索分类
+    description: 产出纯化属性潜质突破材料
+  # 手法积累（职业技能材料）
+  - domain_id: skill_domain
+    name: 凶手的执意（手法钻研-凶手）
+    category: skill
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 凶手的执意
+    category_tab_area: 手法积累分类
+    description: 产出凶手职业手法钻研材料（如厄什栗·灰姑娘）
+  - domain_id: skill_hero_domain
+    name: 英雄的道路（手法钻研-英雄）
+    category: skill
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 英雄的道路
+    category_tab_area: 手法积累分类
+    description: 产出英雄职业手法钻研材料
+  - domain_id: skill_guard_domain
+    name: 护卫的刚韧（手法钻研-护卫）
+    category: skill
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 护卫的刚韧
+    category_tab_area: 手法积累分类
+    description: 产出护卫职业手法钻研材料
   - domain_id: revelation_domain
-    name: 行装秘境·启示装备本
+    name: 行装整顿（行装装备本）
     category: revelation
     stamina_cost_1x: 30
     stamina_cost_2x: 60
-    screen_tab_text: 启示装备
-    description: 产出角色圣遗物/行装启示套装
-  - domain_id: currency_domain
-    name: 贸易护航·白银币本
-    category: currency
-    stamina_cost_1x: 20
-    stamina_cost_2x: 40
-    screen_tab_text: 白银币
-    description: 产出通用强化货币与商店资金
+    screen_tab_text: 行装整顿
+    category_tab_area: 行装整顿分类
+    description: 产出角色行装装备套装

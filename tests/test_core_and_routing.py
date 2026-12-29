@@ -34,4 +34,4 @@ def test_screen_registry_loads_and_routes_bfs():
     assert [s.to_screen for s in route_shop] == ["main_menu", "gift_shop"]
 
     route_direct = reg.find_route("world", "stamina_domains")
-    assert [s.to_screen for s in route_direct] == ["stamina_domains"]
+    assert [s.to_screen for s in route_direct] == ["main_menu", "agenda_daily", "stamina_domains"]

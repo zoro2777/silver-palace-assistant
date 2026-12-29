@@ -1,22 +1,44 @@
 screen_id: acquaintances
-screen_name: 伙伴好感与送礼
+screen_name: 同谋·侧写与赠礼
 pc_alt: false
 area_list:
-  - area_name: 伙伴界面标题
+  - area_name: 侧写标题标识
     id_mark: true
-    pc_rect: [70, 35, 360, 105]
-    text: 伙伴
-    calibrated: false
-  - area_name: 角色列表区域
+    pc_rect: [100, 32, 175, 70]
+    text: 侧写
+    lcs_percent: 0.7
+    calibrated: true
+  - area_name: 默契等级标识
+    id_mark: true
+    pc_rect: [625, 250, 745, 300]
+    text: 默契等级
+    lcs_percent: 0.7
+    calibrated: true
+  - area_name: 当前角色名区域
     id_mark: false
-    pc_rect: [60, 140, 420, 980]
+    pc_rect: [280, 295, 450, 355]
     text: ""
-    calibrated: false
-  - area_name: 赠礼页签
+    calibrated: true
+  - area_name: 左侧角色头像切换区
     id_mark: false
-    pc_rect: [1520, 150, 1820, 220]
+    pc_rect: [40, 140, 180, 940]
+    text: ""
+    calibrated: true
+  - area_name: 赠礼按钮
+    id_mark: false
+    pc_rect: [765, 215, 890, 278]
     text: 赠礼
-    calibrated: false
+    calibrated: true
+  - area_name: 返回事务所赠礼确认按钮
+    id_mark: false
+    pc_rect: [1050, 610, 1215, 672]
+    text: 确认
+    calibrated: true
+  - area_name: 返回事务所赠礼取消按钮
+    id_mark: false
+    pc_rect: [705, 610, 870, 672]
+    text: 取消
+    calibrated: true
   - area_name: 礼物选择区域
     id_mark: false
     pc_rect: [1180, 260, 1840, 820]
@@ -34,7 +56,7 @@ area_list:
     calibrated: false
   - area_name: 返回主菜单
     id_mark: false
-    pc_rect: [40, 35, 130, 105]
+    pc_rect: [1818, 36, 1874, 86]
     key_shortcut: esc
     goto_list: [main_menu]
-    calibrated: false
+    calibrated: true

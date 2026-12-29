@@ -27,16 +27,16 @@ def test_stamina_planner_growth_and_custom_modes():
     ctx.profile.stamina.custom_targets[0].reward_multiplier = 1
     custom_plan = build_stamina_plan(ctx.profile.stamina, catalog, repo)
     assert custom_plan[0].reward_multiplier == 1
-    assert custom_plan[0].stamina_per_run == 20
+    assert custom_plan[0].stamina_per_run == 30
     assert custom_plan[1].reward_multiplier == 2
-    assert custom_plan[1].stamina_per_run == 40
+    assert custom_plan[1].stamina_per_run == 60
 
 
 def test_affinity_gift_auto_buy_respects_budget_cap():
     ctx = SPContext(dry_run=True)
     ctx.profile.affinity_gift.auto_buy_when_empty = True
-    # silver_pocket_watch costs 2500 each -> daily_count 3 needs 7500; budget 5000 allows buying 2
-    ctx.profile.affinity_gift.daily_budget_cap = 5000
+    # silver_pocket_watch (珐琅怀表) costs 2000 each -> daily_count 3 needs 6000; budget 4500 allows buying 2
+    ctx.profile.affinity_gift.daily_budget_cap = 4500
     ctx.profile.affinity_gift.targets = [ctx.profile.affinity_gift.targets[0]]
 
     task = AffinityGiftTask(ctx, stock_overrides={"silver_pocket_watch": 0})
@@ -44,7 +44,7 @@ def test_affinity_gift_auto_buy_respects_budget_cap():
     assert res.status == OpStatus.SUCCESS
     assert res.data["gifts_bought"]["silver_pocket_watch"] == 2
     assert res.data["gifts_sent"]["cinderella"] == 2
-    assert res.data["budget_spent"] == 5000
+    assert res.data["budget_spent"] == 4000
 
 
 def test_full_one_dragon_dry_run():

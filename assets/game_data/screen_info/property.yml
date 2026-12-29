@@ -1,36 +1,41 @@
 screen_id: property
-screen_name: 房产经营
+screen_name: 城市地产
 pc_alt: false
 area_list:
   - area_name: 房产界面标题
     id_mark: true
-    pc_rect: [70, 35, 340, 105]
-    text: 房产
-    lcs_percent: 0.6
-    calibrated: false
+    pc_rect: [96, 42, 230, 92]
+    text: 城市地产
+    lcs_percent: 0.7
+    calibrated: true
   - area_name: 一键收取收益
     id_mark: false
-    pc_rect: [1540, 920, 1840, 1010]
-    text: 一键领取
-    calibrated: false
-  - area_name: 派驻管理页签
+    pc_rect: [34, 96, 444, 218]
+    text: 当前可领取
+    calibrated: true
+  - area_name: 协助完成领奖入口
     id_mark: false
-    pc_rect: [340, 120, 560, 190]
-    text: 派驻
-    calibrated: false
-  - area_name: 一键派驻
+    pc_rect: [1796, 118, 1882, 224]
+    text: ""
+    calibrated: true
+  - area_name: 协助完成提示文字
     id_mark: false
-    pc_rect: [1540, 810, 1840, 895]
-    text: 一键派驻
-    calibrated: false
-  - area_name: 确认弹窗
+    pc_rect: [1550, 148, 1790, 195]
+    text: 协助完成
+    calibrated: true
+  - area_name: 空白处确认关闭弹窗
     id_mark: false
-    pc_rect: [820, 820, 1100, 910]
-    text: 确认
-    calibrated: false
+    pc_rect: [860, 880, 1060, 940]
+    text: ""
+    calibrated: true
+  - area_name: 返回大世界
+    id_mark: false
+    pc_rect: [1738, 36, 1794, 86]
+    goto_list: [world]
+    calibrated: true
   - area_name: 返回主菜单
     id_mark: false
-    pc_rect: [40, 35, 130, 105]
+    pc_rect: [1818, 36, 1874, 86]
     key_shortcut: esc
     goto_list: [main_menu]
-    calibrated: false
+    calibrated: true

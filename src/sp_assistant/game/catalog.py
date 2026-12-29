@@ -13,9 +13,10 @@ class DomainEntry(BaseModel):
     domain_id: str
     name: str
     category: Literal["exp", "ascension", "skill", "motivation_card", "revelation", "currency"]
-    stamina_cost_1x: int = 20
-    stamina_cost_2x: int = 40
+    stamina_cost_1x: int = 30
+    stamina_cost_2x: int = 60
     screen_tab_text: str = ""
+    category_tab_area: str = ""
     description: str = ""
 
 

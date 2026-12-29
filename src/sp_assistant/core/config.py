@@ -75,7 +75,7 @@ class StaminaSettings(BaseModel):
 class HilbertHotelSettings(BaseModel):
     enabled: bool = True
     strategy: Literal["floor1_speedrun", "full_clear"] = "floor1_speedrun"
-    target_weekly_points: int = 10000
+    target_weekly_points: int = 3000
     max_runs: int = 3
     team_id: str = "burn_break_afu"
     preferred_catalysts: list[str] = Field(default_factory=lambda: ["暴击", "燃烧", "攻击", "反应釜"])
@@ -103,7 +103,7 @@ class AffinityGiftSettings(BaseModel):
     targets: list[GiftTarget] = Field(
         default_factory=lambda: [
             GiftTarget(character_id="cinderella", gift_id="silver_pocket_watch", daily_count=3),
-            GiftTarget(character_id="cynthia_ii", gift_id="victorian_tea_set", daily_count=2),
+            GiftTarget(character_id="cynthia_ii", gift_id="vintage_vinyl", daily_count=2),
         ]
     )
 

@@ -4,22 +4,34 @@ pc_alt: false
 area_list:
   - area_name: 邮件界面标题
     id_mark: true
-    pc_rect: [70, 35, 280, 105]
+    pc_rect: [96, 42, 180, 90]
     text: 邮件
-    calibrated: false
+    lcs_percent: 0.7
+    calibrated: true
+  - area_name: 邮件数量标识
+    id_mark: true
+    pc_rect: [1515, 42, 1720, 82]
+    text: 邮件数
+    lcs_percent: 0.6
+    calibrated: true
   - area_name: 一键领取全部邮件
     id_mark: false
-    pc_rect: [120, 930, 440, 1010]
-    text: 全部领取
-    calibrated: false
-  - area_name: 确认弹窗
+    pc_rect: [310, 955, 455, 1010]
+    text: 领取全部
+    calibrated: true
+  - area_name: 删除已读邮件
     id_mark: false
-    pc_rect: [820, 820, 1100, 910]
-    text: 确认
-    calibrated: false
+    pc_rect: [90, 955, 220, 1010]
+    text: 删除已读
+    calibrated: true
+  - area_name: 空白处关闭弹窗
+    id_mark: false
+    pc_rect: [860, 880, 1060, 940]
+    text: ""
+    calibrated: true
   - area_name: 返回主菜单
     id_mark: false
-    pc_rect: [40, 35, 130, 105]
+    pc_rect: [1818, 36, 1874, 86]
     key_shortcut: esc
     goto_list: [main_menu]
-    calibrated: false
+    calibrated: true

@@ -1,4 +1,4 @@
-"""Task: Auto-send affinity gifts to characters, with budget-capped auto-buying when out of stock."""
+"""Task: Auto-send affinity gifts via 同谋->赠礼, with budget-capped auto-buying at 银河商港->礼物."""
 
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ class AffinityGiftTask(Operation):
         game_data_dir = ctx.assets_dir / "game_data"
         self.catalog = GameCatalog(game_data_dir)
         self.combat_repo = CombatAssetRepository(game_data_dir)
-        # Optional stock map used in dry-runs or unit tests to exercise auto-buy branch
         self._stock_overrides: dict[str, int] = dict(stock_overrides or {})
         self.budget_spent: int = 0
         self.gifts_sent: dict[str, int] = {}
@@ -33,7 +32,6 @@ class AffinityGiftTask(Operation):
         if gift_id in self._stock_overrides:
             return self._stock_overrides[gift_id]
         if self.ctx.dry_run:
-            # Default dry-run stock of 0 so the auto-buy path can be clearly demonstrated
             return 0
         area = self.ctx.screen_registry.get_area("acquaintances", "礼物库存数字区域")
         hits = self.ctx.vision.ocr_rect(self.ctx.controller.capture(), area.rect)
@@ -58,23 +56,26 @@ class AffinityGiftTask(Operation):
             return 0
 
         self.ctx.log(
-            f"[送礼] 礼物 {gift.name} 库存不足，前往商店自动购买 ×{buy_qty}（预计花费 {buy_qty * gift.unit_price}）"
+            f"[送礼] 礼物 {gift.name} 库存不足，前往「银河商港 → 礼物」自动购买 ×{buy_qty}（预计花费 {buy_qty * gift.unit_price} 古董币）"
         )
         self.ctx.goto_screen("gift_shop")
-        self.ctx.click_area("gift_shop", "礼仪杂货页签", wait_sec=0.35)
+        self.ctx.click_area("gift_shop", "礼物页签", wait_sec=0.8)
 
         if not self.ctx.dry_run:
             shelf = self.ctx.screen_registry.get_area("gift_shop", "商品货架区")
-            hit = self.ctx.vision.find_text(self.ctx.controller.capture(), shelf.rect, gift.name, lcs_threshold=0.5)
+            hit = self.ctx.vision.find_text(self.ctx.controller.capture(), shelf.rect, gift.name, lcs_threshold=0.6)
             if hit.found and hit.center:
                 self.ctx.controller.click(hit.center)
-                self.ctx.sleep(0.3)
+                self.ctx.sleep(0.8)
+            else:
+                self.ctx.log(f"[送礼] 未在银河商港礼物页找到商品：{gift.name}")
+                return 0
         else:
             self.ctx.click_area("gift_shop", "商品货架区", wait_sec=0.2)
 
         for _ in range(max(0, buy_qty - 1)):
-            self.ctx.click_area("gift_shop", "数量加号按钮", wait_sec=0.15)
-        self.ctx.click_area("gift_shop", "确认购买按钮", wait_sec=0.45)
+            self.ctx.click_area("gift_shop", "数量加号按钮", wait_sec=0.2)
+        self.ctx.click_area("gift_shop", "确认购买按钮", wait_sec=0.6)
 
         cost = buy_qty * gift.unit_price
         self.budget_spent += cost
@@ -83,7 +84,7 @@ class AffinityGiftTask(Operation):
             self._stock_overrides[gift_id] += buy_qty
         return buy_qty
 
-    @operation_node("进入伙伴送礼界面", is_start=True)
+    @operation_node("进入同谋侧写界面", is_start=True)
     def goto_acquaintances(self) -> NodeResult:
         cfg = self.ctx.profile.affinity_gift
         if not cfg.enabled:
@@ -94,7 +95,7 @@ class AffinityGiftTask(Operation):
         self.ctx.goto_screen("acquaintances")
         return NodeResult.ok()
 
-    @node_from("进入伙伴送礼界面")
+    @node_from("进入同谋侧写界面")
     @operation_node("逐角色检查库存并送礼")
     def process_targets(self) -> NodeResult:
         cfg = self.ctx.profile.affinity_gift
@@ -112,13 +113,8 @@ class AffinityGiftTask(Operation):
             if self.ctx.current_screen != "acquaintances":
                 self.ctx.goto_screen("acquaintances")
 
-            if not self.ctx.dry_run:
-                char_list = self.ctx.screen_registry.get_area("acquaintances", "角色列表区域")
-                hit = self.ctx.vision.find_text(self.ctx.controller.capture(), char_list.rect, char_name, lcs_threshold=0.5)
-                if hit.found and hit.center:
-                    self.ctx.controller.click(hit.center)
-                    self.ctx.sleep(0.35)
-            self.ctx.click_area("acquaintances", "赠礼页签", wait_sec=0.35)
+            self.ctx.click_area("acquaintances", "赠礼按钮", wait_sec=0.8)
+            self.ctx.click_area("acquaintances", "返回事务所赠礼确认按钮", wait_sec=2.0)
 
             stock = self._read_gift_stock(target.gift_id)
             missing = max(0, target.daily_count - stock)
@@ -126,7 +122,8 @@ class AffinityGiftTask(Operation):
                 bought = self._buy_gift_from_shop(target.gift_id, missing)
                 stock += bought
                 self.ctx.goto_screen("acquaintances")
-                self.ctx.click_area("acquaintances", "赠礼页签", wait_sec=0.35)
+                self.ctx.click_area("acquaintances", "赠礼按钮", wait_sec=0.8)
+                self.ctx.click_area("acquaintances", "返回事务所赠礼确认按钮", wait_sec=2.0)
 
             send_qty = min(target.daily_count, stock)
             if send_qty <= 0:
@@ -137,8 +134,8 @@ class AffinityGiftTask(Operation):
             for _ in range(send_qty):
                 if self.ctx.should_stop():
                     break
-                self.ctx.click_area("acquaintances", "礼物选择区域", wait_sec=0.2)
-                self.ctx.click_area("acquaintances", "赠送按钮", wait_sec=0.35)
+                self.ctx.click_area("acquaintances", "礼物选择区域", wait_sec=0.25)
+                self.ctx.click_area("acquaintances", "赠送按钮", wait_sec=0.45)
 
             self.gifts_sent[target.character_id] = self.gifts_sent.get(target.character_id, 0) + send_qty
             if target.gift_id in self._stock_overrides:
@@ -151,9 +148,9 @@ class AffinityGiftTask(Operation):
         )
 
     @node_from("逐角色检查库存并送礼")
-    @operation_node("返回大世界")
+    @operation_node("返回主菜单")
     def finish(self) -> NodeResult:
-        self.ctx.goto_screen("world")
+        self.ctx.goto_screen("main_menu")
         total_sent = sum(self.gifts_sent.values())
         total_bought = sum(self.gifts_bought.values())
         return NodeResult.ok(

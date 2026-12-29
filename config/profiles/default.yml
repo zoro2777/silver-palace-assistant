@@ -62,7 +62,7 @@ stamina:
 hilbert_hotel:
   enabled: true
   strategy: floor1_speedrun
-  target_weekly_points: 10000
+  target_weekly_points: 3000
   max_runs: 3
   team_id: burn_break_afu
   preferred_catalysts:
@@ -86,7 +86,7 @@ affinity_gift:
       daily_count: 3
       enabled: true
     - character_id: cynthia_ii
-      gift_id: victorian_tea_set
+      gift_id: vintage_vinyl
       daily_count: 2
       enabled: true
 notification:

@@ -2,33 +2,21 @@ screen_id: world
 screen_name: 大世界
 pc_alt: true
 area_list:
-  - area_name: 左上角主菜单入口
+  - area_name: 功能轮盘标识
+    id_mark: true
+    pc_rect: [1730, 1018, 1875, 1055]
+    text: 功能轮盘
+    lcs_percent: 0.6
+    calibrated: true
+  - area_name: 观察动作标识
+    id_mark: true
+    pc_rect: [1790, 890, 1865, 932]
+    text: 观察
+    lcs_percent: 0.6
+    calibrated: true
+  - area_name: 打开主菜单
     id_mark: false
     pc_rect: [32, 24, 110, 96]
     key_shortcut: esc
     goto_list: [main_menu]
-    calibrated: false
-  - area_name: 城中漫游快捷键
-    id_mark: false
-    pc_rect: [1640, 24, 1730, 96]
-    key_shortcut: f1
-    goto_list: [agenda_daily]
-    calibrated: false
-  - area_name: 体力副本快捷键
-    id_mark: false
-    pc_rect: [1540, 24, 1630, 96]
-    key_shortcut: f2
-    goto_list: [stamina_domains]
-    calibrated: false
-  - area_name: 大月卡快捷键
-    id_mark: false
-    pc_rect: [1440, 24, 1530, 96]
-    key_shortcut: f4
-    goto_list: [battle_pass]
-    calibrated: false
-  - area_name: 小地图区域
-    id_mark: true
-    pc_rect: [24, 24, 250, 250]
-    text: ""
-    template_path: world/minimap_anchor.png
-    calibrated: false
+    calibrated: true

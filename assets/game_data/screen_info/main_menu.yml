@@ -2,63 +2,67 @@ screen_id: main_menu
 screen_name: 主菜单
 pc_alt: false
 area_list:
-  - area_name: 菜单标题标识
+  - area_name: 待办事项锚点
     id_mark: true
-    pc_rect: [60, 40, 320, 110]
-    text: 侦探档案
-    lcs_percent: 0.5
-    calibrated: false
+    pc_rect: [495, 455, 625, 510]
+    text: 待办事项
+    lcs_percent: 0.7
+    calibrated: true
+  - area_name: 危情等级标识
+    id_mark: true
+    pc_rect: [1205, 200, 1375, 270]
+    text: 危情等级
+    lcs_percent: 0.7
+    calibrated: true
   - area_name: 返回大世界
     id_mark: false
-    pc_rect: [40, 960, 160, 1040]
+    pc_rect: [1820, 42, 1875, 95]
     key_shortcut: esc
     goto_list: [world]
-    calibrated: false
-  - area_name: 房产入口
+    calibrated: true
+  - area_name: 地产入口
     id_mark: false
-    pc_rect: [1280, 260, 1520, 380]
-    text: 房产
+    pc_rect: [1308, 520, 1405, 622]
+    text: 地产
     goto_list: [property]
-    calibrated: false
-  - area_name: 体力历练入口
+    calibrated: true
+  - area_name: 待办事项入口
     id_mark: false
-    pc_rect: [1540, 260, 1780, 380]
-    text: 历练
-    goto_list: [stamina_domains]
-    calibrated: false
-  - area_name: 希尔伯特旅馆入口
-    id_mark: false
-    pc_rect: [1280, 420, 1520, 540]
-    text: 希尔伯特旅馆
-    goto_list: [hilbert_hotel]
-    calibrated: false
-  - area_name: 城中漫游入口
-    id_mark: false
-    pc_rect: [1540, 420, 1780, 540]
-    text: 城中漫游
+    pc_rect: [508, 405, 610, 505]
+    text: 待办事项
     goto_list: [agenda_daily]
-    calibrated: false
+    calibrated: true
   - area_name: 邮件入口
     id_mark: false
-    pc_rect: [110, 620, 240, 700]
-    text: 邮件
+    pc_rect: [1392, 300, 1444, 348]
+    text: ""
     goto_list: [mail]
-    calibrated: false
-  - area_name: 大月卡入口
+    calibrated: true
+  - area_name: 侦探行令入口
     id_mark: false
-    pc_rect: [1280, 580, 1520, 700]
-    text: 纪行
+    pc_rect: [1415, 405, 1518, 505]
+    text: 侦探行令
     goto_list: [battle_pass]
-    calibrated: false
-  - area_name: 结识与送礼入口
+    calibrated: true
+  - area_name: 同谋入口
     id_mark: false
-    pc_rect: [1540, 580, 1780, 700]
-    text: 伙伴
+    pc_rect: [1085, 520, 1185, 622]
+    text: 同谋
     goto_list: [acquaintances]
-    calibrated: false
-  - area_name: 商店入口
+    calibrated: true
+  - area_name: 银河商港入口
     id_mark: false
-    pc_rect: [1280, 740, 1520, 860]
-    text: 商店
+    pc_rect: [1415, 520, 1518, 622]
+    text: 银河商港
     goto_list: [gift_shop]
-    calibrated: false
+    calibrated: true
+  - area_name: 角色入口
+    id_mark: false
+    pc_rect: [618, 405, 720, 505]
+    text: 角色
+    calibrated: true
+  - area_name: 搭档入口
+    id_mark: false
+    pc_rect: [728, 405, 830, 505]
+    text: 搭档
+    calibrated: true

@@ -410,13 +410,96 @@ class Win32GameController(GameController):
                 return fallback
         return frame
 
+    def bring_to_foreground(self) -> bool:
+        """Attempt to restore and activate the game window via standard Win32 APIs."""
+        if sys.platform != "win32":
+            return False
+        info = self.get_window_info()
+        if info is None:
+            return False
+        if info.is_foreground:
+            return True
+        user32 = ctypes.windll.user32
+        SW_RESTORE = 9
+        if user32.IsIconic(info.hwnd):
+            user32.ShowWindow(info.hwnd, SW_RESTORE)
+        # Brief Alt tap satisfies Windows foreground lock timeout cleanly
+        user32.keybd_event(0x12, 0, 0, 0)
+        user32.keybd_event(0x12, 0, 0x0002, 0)
+        user32.SetForegroundWindow(info.hwnd)
+        time.sleep(0.15)
+        refreshed = self.get_window_info()
+        return bool(refreshed and refreshed.is_foreground)
+
     def _ensure_foreground(self) -> WindowInfo:
         info = self.get_window_info()
         if info is None:
             raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
         if self.require_foreground and not info.is_foreground:
-            raise RuntimeError(f"ERR:GAME_NOT_FOREGROUND (window='{info.title}')")
+            if not self.bring_to_foreground():
+                raise RuntimeError(f"ERR:GAME_NOT_FOREGROUND (window='{info.title}')")
+            info = self.get_window_info()
+            if info is None:
+                raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
         return info
+
+    def _send_mouse_input(self, flags: int, mouse_data: int = 0) -> None:
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", wintypes.LONG),
+                ("dy", wintypes.LONG),
+                ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t),
+            ]
+
+        class _INPUT_UNION(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _anonymous_ = ("u",)
+            _fields_ = [("type", wintypes.DWORD), ("u", _INPUT_UNION)]
+
+        inp = INPUT(type=0, mi=MOUSEINPUT(0, 0, mouse_data, flags, 0, 0))
+        ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+    def _send_key_input(self, vk: int, key_up: bool = False) -> None:
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", wintypes.WORD),
+                ("wScan", wintypes.WORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t),
+            ]
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", wintypes.LONG),
+                ("dy", wintypes.LONG),
+                ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t),
+            ]
+
+        class _INPUT_UNION(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _anonymous_ = ("u",)
+            _fields_ = [("type", wintypes.DWORD), ("u", _INPUT_UNION)]
+
+        user32 = ctypes.windll.user32
+        scan = user32.MapVirtualKeyW(vk, 0)
+        flags = 0x0008  # KEYEVENTF_SCANCODE
+        if vk in (0x25, 0x26, 0x27, 0x28):
+            flags |= 0x0001  # KEYEVENTF_EXTENDEDKEY
+        if key_up:
+            flags |= 0x0002  # KEYEVENTF_KEYUP
+        inp = INPUT(type=1, ki=KEYBDINPUT(0, scan, flags, 0, 0))
+        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
     def _move_cursor_physical(self, screen_x: int, screen_y: int) -> None:
         ctypes.windll.user32.SetCursorPos(int(screen_x), int(screen_y))
@@ -428,14 +511,13 @@ class Win32GameController(GameController):
         profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
         cp = profile.to_client_point(pt)
         self._move_cursor_physical(info.client_left + cp.x, info.client_top + cp.y)
-        time.sleep(0.015)
+        time.sleep(0.03)
 
-        user32 = ctypes.windll.user32
         down_flag = 0x0002 if button == "left" else 0x0008
         up_flag = 0x0004 if button == "left" else 0x0010
-        user32.mouse_event(down_flag, 0, 0, 0, 0)
-        time.sleep(max(0.01, hold_sec))
-        user32.mouse_event(up_flag, 0, 0, 0, 0)
+        self._send_mouse_input(down_flag)
+        time.sleep(max(0.02, hold_sec))
+        self._send_mouse_input(up_flag)
 
     def click_rect(self, rect: Rect, button: str = "left", hold_sec: float = 0.05) -> None:
         self.click(rect.center, button=button, hold_sec=hold_sec)
@@ -447,11 +529,10 @@ class Win32GameController(GameController):
         profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
         p1 = profile.to_client_point(start)
         p2 = profile.to_client_point(end)
-        user32 = ctypes.windll.user32
 
         self._move_cursor_physical(info.client_left + p1.x, info.client_top + p1.y)
-        time.sleep(0.02)
-        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        time.sleep(0.03)
+        self._send_mouse_input(0x0002)
         steps = max(4, int(duration_sec / 0.02))
         for i in range(1, steps + 1):
             t = i / steps
@@ -459,35 +540,32 @@ class Win32GameController(GameController):
             y = round(info.client_top + p1.y + (p2.y - p1.y) * t)
             self._move_cursor_physical(x, y)
             time.sleep(duration_sec / steps)
-        user32.mouse_event(0x0004, 0, 0, 0, 0)
+        self._send_mouse_input(0x0004)
 
     def key_press(self, key: str, hold_sec: float = 0.06) -> None:
         if sys.platform != "win32":
             return
         k = key.lower()
         if k in ("lmb", "mouse_left"):
-            info = self._ensure_foreground()
-            _ = info
-            ctypes.windll.user32.mouse_event(0x0002, 0, 0, 0, 0)
-            time.sleep(max(0.01, hold_sec))
-            ctypes.windll.user32.mouse_event(0x0004, 0, 0, 0, 0)
+            self._ensure_foreground()
+            self._send_mouse_input(0x0002)
+            time.sleep(max(0.02, hold_sec))
+            self._send_mouse_input(0x0004)
             return
         if k in ("rmb", "mouse_right"):
             self._ensure_foreground()
-            ctypes.windll.user32.mouse_event(0x0008, 0, 0, 0, 0)
-            time.sleep(max(0.01, hold_sec))
-            ctypes.windll.user32.mouse_event(0x0010, 0, 0, 0, 0)
+            self._send_mouse_input(0x0008)
+            time.sleep(max(0.02, hold_sec))
+            self._send_mouse_input(0x0010)
             return
 
         vk = KEY_VK_MAP.get(k)
         if vk is None:
             raise ValueError(f"Unsupported key: {key}")
         self._ensure_foreground()
-        user32 = ctypes.windll.user32
-        scan = user32.MapVirtualKeyW(vk, 0)
-        user32.keybd_event(vk, scan, 0, 0)
-        time.sleep(max(0.015, hold_sec))
-        user32.keybd_event(vk, scan, 0x0002, 0)
+        self._send_key_input(vk, key_up=False)
+        time.sleep(max(0.03, hold_sec))
+        self._send_key_input(vk, key_up=True)
 
     def mouse_wheel(self, delta: int, pt: Point | None = None) -> None:
         if sys.platform != "win32":
@@ -497,5 +575,5 @@ class Win32GameController(GameController):
             profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
             cp = profile.to_client_point(pt)
             self._move_cursor_physical(info.client_left + cp.x, info.client_top + cp.y)
-            time.sleep(0.01)
-        ctypes.windll.user32.mouse_event(0x0800, 0, 0, int(delta), 0)
+            time.sleep(0.02)
+        self._send_mouse_input(0x0800, mouse_data=int(delta))

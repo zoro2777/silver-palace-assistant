@@ -1,25 +1,49 @@
 screen_id: agenda_daily
-screen_name: 城中漫游活跃度
+screen_name: 待办事项·城中漫游
 pc_alt: false
 area_list:
-  - area_name: 活跃度界面标题
+  - area_name: 待办事项标题
     id_mark: true
-    pc_rect: [70, 35, 380, 105]
+    pc_rect: [100, 32, 200, 70]
+    text: 待办事项
+    lcs_percent: 0.7
+    calibrated: true
+  - area_name: 城中漫游子标题
+    id_mark: true
+    pc_rect: [100, 60, 225, 98]
     text: 城中漫游
-    calibrated: false
-  - area_name: 一键领取活跃度
+    lcs_percent: 0.7
+    calibrated: true
+  - area_name: 城中漫游页签
     id_mark: false
-    pc_rect: [1540, 920, 1840, 1010]
-    text: 一键领取
-    calibrated: false
-  - area_name: 里程碑宝箱区
+    pc_rect: [330, 215, 470, 265]
+    text: 城中漫游
+    calibrated: true
+  - area_name: 历练页签
     id_mark: false
-    pc_rect: [420, 180, 1740, 310]
+    pc_rect: [600, 215, 730, 265]
+    text: 历练
+    goto_list: [stamina_domains]
+    calibrated: true
+  - area_name: 希尔伯特旅馆页签
+    id_mark: false
+    pc_rect: [850, 215, 1060, 265]
+    text: 希尔伯特旅馆
+    goto_list: [hilbert_hotel]
+    calibrated: true
+  - area_name: 每日任务领取按钮区
+    id_mark: false
+    pc_rect: [1470, 320, 1615, 870]
+    text: 领取
+    calibrated: true
+  - area_name: 活跃度进度宝箱区
+    id_mark: false
+    pc_rect: [330, 320, 460, 780]
     text: ""
-    calibrated: false
+    calibrated: true
   - area_name: 返回主菜单
     id_mark: false
-    pc_rect: [40, 35, 130, 105]
+    pc_rect: [1818, 36, 1874, 86]
     key_shortcut: esc
     goto_list: [main_menu]
-    calibrated: false
+    calibrated: true

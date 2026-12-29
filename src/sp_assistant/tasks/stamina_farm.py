@@ -1,4 +1,4 @@
-"""Task: Farm stamina domains by character growth goal or custom targets with 1x/2x rewards."""
+"""Task: Farm stamina domains via 待办事项->历练 (培养目标 or custom tabs) with 1x/2x rewards."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from sp_assistant.combat.engine import AutoBattleOperator
 from sp_assistant.combat.loader import CombatAssetRepository
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.operation import NodeResult, Operation, node_from, operation_node
+from sp_assistant.core.resolution import Point
 from sp_assistant.game.catalog import GameCatalog
 from sp_assistant.game.planner import PlannedDomainRun, build_stamina_plan
 
@@ -33,7 +34,7 @@ class StaminaFarmTask(Operation):
             return NodeResult.skipped("当前无待执行的体力刷本目标")
         total_stamina = sum(p.total_stamina for p in self.plan)
         self.ctx.log(
-            f"[体力] 模式={cfg.mode}，共规划 {len(self.plan)} 个目标，预计消耗 {total_stamina} 体力，配队={cfg.team_id}"
+            f"[体力] 模式={cfg.mode}，共规划 {len(self.plan)} 个目标，预计消耗 {total_stamina} 精力，配队={cfg.team_id}"
         )
         return NodeResult.ok(
             planned_targets=[
@@ -49,12 +50,12 @@ class StaminaFarmTask(Operation):
         )
 
     @node_from("生成体力刷本计划")
-    @operation_node("进入体力副本列表")
+    @operation_node("进入待办事项·历练界面")
     def open_domains(self) -> NodeResult:
         self.ctx.goto_screen("stamina_domains")
         return NodeResult.ok()
 
-    @node_from("进入体力副本列表")
+    @node_from("进入待办事项·历练界面")
     @node_from("执行单个目标刷本", status="next_target")
     @operation_node("执行单个目标刷本")
     def run_next_target(self) -> NodeResult:
@@ -71,21 +72,28 @@ class StaminaFarmTask(Operation):
             f"[体力] 开始刷取：{item.domain_name} ×{item.runs} 次（{mult_label} | 原因：{item.reason}）"
         )
 
-        # Locate target tab via OCR when live, otherwise click default list area
-        if not self.ctx.dry_run:
-            domain = self.catalog.get_domain(item.domain_id)
-            if domain and domain.screen_tab_text:
-                list_area = self.ctx.screen_registry.get_area("stamina_domains", "副本分类列表区域")
+        domain = self.catalog.get_domain(item.domain_id)
+        if cfg.mode == "character_growth" and not self.ctx.dry_run:
+            # Prefer the game's built-in 培养目标 tracker when available
+            self.ctx.click_area("stamina_domains", "培养目标分类", wait_sec=0.8)
+            self.ctx.click_area("stamina_domains", "培养目标首个前往按钮", wait_sec=1.5)
+        else:
+            if domain and domain.category_tab_area:
+                self.ctx.click_area("stamina_domains", domain.category_tab_area, wait_sec=0.8)
+            if not self.ctx.dry_run and domain and domain.screen_tab_text:
+                list_area = self.ctx.screen_registry.get_area("stamina_domains", "副本卡片列表区")
                 hit = self.ctx.vision.find_text(
-                    self.ctx.controller.capture(), list_area.rect, domain.screen_tab_text
+                    self.ctx.controller.capture(), list_area.rect, domain.screen_tab_text, lcs_threshold=0.6
                 )
-                if hit.found and hit.center:
-                    self.ctx.controller.click(hit.center)
-                    self.ctx.sleep(0.4)
+                if hit.found and hit.rect:
+                    # The matching "前往" button sits ~135px directly below the domain title card
+                    go_pt = Point(hit.rect.center.x + 20, min(1000, hit.rect.y2 + 115))
+                    self.ctx.controller.click(go_pt)
+                    self.ctx.sleep(1.5)
+            else:
+                self.ctx.click_area("stamina_domains", "培养目标首个前往按钮", wait_sec=1.0)
 
-        self.ctx.click_area("stamina_domains", "传送并挑战按钮", wait_sec=1.0)
         self.ctx.current_screen = "battle"
-
         battle_op = AutoBattleOperator(self.ctx, self.combat_repo, team_id=cfg.team_id)
 
         for run_no in range(1, item.runs + 1):
@@ -105,7 +113,6 @@ class StaminaFarmTask(Operation):
 
                 battle_op.run_live(max_seconds=120.0, is_victory_fn=_is_victory)
 
-            # Interact to open reward popup and claim 1x or 2x reward
             self.ctx.click_area("battle", "领奖交互提示", wait_sec=0.5)
             self.ctx.log(f"[体力] 自动领取奖励：{mult_label}")
             self.ctx.click_area("stamina_domains", claim_area, wait_sec=0.6)
@@ -123,7 +130,7 @@ class StaminaFarmTask(Operation):
         return NodeResult.ok("all_done", completed_runs=self._completed_runs)
 
     @node_from("执行单个目标刷本", status="all_done")
-    @operation_node("返回大世界")
+    @operation_node("返回主菜单")
     def finish(self) -> NodeResult:
-        self.ctx.goto_screen("world")
+        self.ctx.goto_screen("main_menu")
         return NodeResult.ok(f"体力刷本完成，共完成 {self._completed_runs} 轮", completed_runs=self._completed_runs)

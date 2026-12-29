@@ -1,22 +1,56 @@
 screen_id: hilbert_hotel
-screen_name: 希尔伯特旅馆
+screen_name: 待办事项·希尔伯特旅馆
 pc_alt: false
 area_list:
-  - area_name: 旅馆主标题
+  - area_name: 待办事项标题
     id_mark: true
-    pc_rect: [70, 35, 420, 105]
+    pc_rect: [100, 32, 200, 70]
+    text: 待办事项
+    lcs_percent: 0.7
+    calibrated: true
+  - area_name: 旅馆子标题
+    id_mark: true
+    pc_rect: [100, 60, 275, 98]
     text: 希尔伯特旅馆
-    calibrated: false
+    lcs_percent: 0.7
+    calibrated: true
+  - area_name: 每周积分显示区
+    id_mark: false
+    pc_rect: [305, 330, 510, 390]
+    text: 每周积分
+    calibrated: true
+  - area_name: 旅馆玩法入口卡片
+    id_mark: false
+    pc_rect: [460, 520, 720, 730]
+    text: 希尔伯特旅馆
+    goto_list: [battle]
+    calibrated: true
+  - area_name: 积分兑换入口
+    id_mark: false
+    pc_rect: [360, 740, 485, 795]
+    text: 积分兑换
+    calibrated: true
+  - area_name: 城中漫游页签
+    id_mark: false
+    pc_rect: [330, 215, 470, 265]
+    text: 城中漫游
+    goto_list: [agenda_daily]
+    calibrated: true
+  - area_name: 历练页签
+    id_mark: false
+    pc_rect: [600, 215, 730, 265]
+    text: 历练
+    goto_list: [stamina_domains]
+    calibrated: true
   - area_name: 开始或继续探索按钮
     id_mark: false
     pc_rect: [1500, 920, 1840, 1015]
-    text: 开始探索
+    text: 开始
     calibrated: false
   - area_name: 编队确认出发按钮
     id_mark: false
     pc_rect: [1500, 920, 1840, 1015]
     text: 出发
-    goto_list: [battle]
     calibrated: false
   - area_name: 房间节点1
     id_mark: false
@@ -31,21 +65,16 @@ area_list:
   - area_name: 确认选择催化剂
     id_mark: false
     pc_rect: [810, 860, 1110, 950]
-    text: 确认选择
+    text: 确认
     calibrated: false
   - area_name: 快速结算退房按钮
     id_mark: false
     pc_rect: [1520, 800, 1840, 890]
-    text: 结算退出
-    calibrated: false
-  - area_name: 领取周常积分奖励
-    id_mark: false
-    pc_rect: [1220, 920, 1480, 1010]
-    text: 积分奖励
+    text: 结算
     calibrated: false
   - area_name: 返回主菜单
     id_mark: false
-    pc_rect: [40, 35, 130, 105]
+    pc_rect: [1818, 36, 1874, 86]
     key_shortcut: esc
     goto_list: [main_menu]
-    calibrated: false
+    calibrated: true

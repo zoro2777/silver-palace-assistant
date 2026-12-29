@@ -1,32 +1,86 @@
 screen_id: stamina_domains
-screen_name: 体力副本选择
+screen_name: 待办事项·历练（体力本）
 pc_alt: false
 area_list:
-  - area_name: 副本标题
+  - area_name: 待办事项标题
     id_mark: true
-    pc_rect: [70, 35, 360, 105]
+    pc_rect: [100, 32, 200, 70]
+    text: 待办事项
+    lcs_percent: 0.7
+    calibrated: true
+  - area_name: 历练子标题
+    id_mark: true
+    pc_rect: [100, 60, 185, 98]
     text: 历练
-    calibrated: false
-  - area_name: 副本分类列表区域
+    lcs_percent: 0.7
+    calibrated: true
+  - area_name: 精力显示区域
     id_mark: false
-    pc_rect: [80, 160, 480, 960]
+    pc_rect: [1545, 38, 1720, 84]
     text: ""
-    calibrated: false
-  - area_name: 传送并挑战按钮
+    calibrated: true
+  - area_name: 培养目标分类
     id_mark: false
-    pc_rect: [1520, 920, 1840, 1010]
-    text: 挑战
+    pc_rect: [285, 300, 470, 380]
+    text: 培养目标
+    calibrated: true
+  - area_name: 日常筹备分类
+    id_mark: false
+    pc_rect: [285, 400, 470, 478]
+    text: 日常筹备
+    calibrated: true
+  - area_name: 潜质探索分类
+    id_mark: false
+    pc_rect: [285, 498, 470, 576]
+    text: 潜质探索
+    calibrated: true
+  - area_name: 行装整顿分类
+    id_mark: false
+    pc_rect: [285, 595, 470, 675]
+    text: 行装整顿
+    calibrated: true
+  - area_name: 手法积累分类
+    id_mark: false
+    pc_rect: [285, 692, 470, 770]
+    text: 手法积累
+    calibrated: true
+  - area_name: 重案回顾分类
+    id_mark: false
+    pc_rect: [285, 790, 470, 868]
+    text: 重案回顾
+    calibrated: true
+  - area_name: 副本卡片列表区
+    id_mark: false
+    pc_rect: [520, 290, 1720, 860]
+    text: ""
+    calibrated: true
+  - area_name: 培养目标首个前往按钮
+    id_mark: false
+    pc_rect: [1470, 420, 1580, 480]
+    text: 前往
     goto_list: [battle]
-    calibrated: false
+    calibrated: true
+  - area_name: 城中漫游页签
+    id_mark: false
+    pc_rect: [330, 215, 470, 265]
+    text: 城中漫游
+    goto_list: [agenda_daily]
+    calibrated: true
+  - area_name: 希尔伯特旅馆页签
+    id_mark: false
+    pc_rect: [850, 215, 1060, 265]
+    text: 希尔伯特旅馆
+    goto_list: [hilbert_hotel]
+    calibrated: true
   - area_name: 单倍领奖按钮
     id_mark: false
     pc_rect: [660, 780, 920, 870]
-    text: 单倍领取
+    text: 单倍
     calibrated: false
   - area_name: 双倍领奖按钮
     id_mark: false
     pc_rect: [990, 780, 1260, 870]
-    text: 双倍领取
+    text: 双倍
     calibrated: false
   - area_name: 再次挑战按钮
     id_mark: false
@@ -36,12 +90,12 @@ area_list:
   - area_name: 退出副本按钮
     id_mark: false
     pc_rect: [580, 910, 880, 995]
-    text: 离开副本
+    text: 退出
     goto_list: [world]
     calibrated: false
   - area_name: 返回主菜单
     id_mark: false
-    pc_rect: [40, 35, 130, 105]
+    pc_rect: [1818, 36, 1874, 86]
     key_shortcut: esc
     goto_list: [main_menu]
-    calibrated: false
+    calibrated: true

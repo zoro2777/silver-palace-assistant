@@ -134,10 +134,74 @@ class ScreenRegistry:
         return []
 
     def detect_screen(self, frame: np.ndarray, vision: VisionEngine) -> tuple[str | None, float]:
-        """Match a captured 1080p frame against all screens' id_mark areas."""
+        """Match a captured 1080p frame against all screens' id_mark areas.
+
+        Optimizes OCR latency by running a single pass on the shared top-left
+        title header (covering most Silver Palace sub-screens) and caching
+        identical ROI crops within the same frame.
+        """
+        from sp_assistant.core.vision import MatchResult, lcs_ratio
+
         best_id: str | None = None
         best_score = 0.0
-        for sid, info in self.screens.items():
+
+        # Shared top-left title zone [85, 25, 310, 108] covers 8+ sub-screens in one OCR call.
+        header_rect = Rect(85, 25, 310, 108)
+        header_hits: list[tuple[str, float, Rect]] | None = None
+        roi_cache: dict[tuple[int, int, int, int], list[tuple[str, float, Rect]]] = {}
+
+        def _in_rect(inner: Rect, outer: Rect) -> bool:
+            return (
+                inner.x1 >= outer.x1
+                and inner.y1 >= outer.y1
+                and inner.x2 <= outer.x2
+                and inner.y2 <= outer.y2
+            )
+
+        def _match_text_cached(rect: Rect, target: str, lcs_threshold: float) -> MatchResult:
+            nonlocal header_hits
+            if _in_rect(rect, header_rect):
+                if header_hits is None:
+                    header_hits = vision.ocr_rect(frame, header_rect)
+                hits = [
+                    (t, c, r)
+                    for t, c, r in header_hits
+                    if r.center.x >= rect.x1 - 15
+                    and r.center.x <= rect.x2 + 15
+                    and r.center.y >= rect.y1 - 15
+                    and r.center.y <= rect.y2 + 15
+                ]
+            else:
+                key = (rect.x1, rect.y1, rect.x2, rect.y2)
+                if key not in roi_cache:
+                    roi_cache[key] = vision.ocr_rect(frame, rect)
+                hits = roi_cache[key]
+
+            b_score = 0.0
+            b_rect: Rect | None = None
+            b_text = ""
+            for text, _conf, g_rect in hits:
+                sc = lcs_ratio(target, text)
+                if sc > b_score:
+                    b_score = sc
+                    b_rect = g_rect
+                    b_text = text
+            return MatchResult(
+                found=b_score >= lcs_threshold,
+                score=round(b_score, 4),
+                rect=b_rect,
+                text=b_text,
+            )
+
+        # Check screens with text marks in header first for fastest hit
+        ordered = sorted(
+            self.screens.items(),
+            key=lambda kv: not all(
+                bool(m.text) and _in_rect(m.rect, header_rect) for m in kv[1].id_marks
+            ),
+        )
+
+        for sid, info in ordered:
             marks = info.id_marks
             if not marks:
                 continue
@@ -150,9 +214,7 @@ class ScreenRegistry:
                         frame, mark.template_path, rect=mark.rect, threshold=mark.template_threshold
                     )
                 elif mark.text:
-                    hit = vision.find_text(
-                        frame, mark.rect, target=mark.text, lcs_threshold=mark.lcs_percent
-                    )
+                    hit = _match_text_cached(mark.rect, mark.text, mark.lcs_percent)
                 if hit is None or not hit.found:
                     matched_all = False
                     break
@@ -162,6 +224,8 @@ class ScreenRegistry:
                 if avg > best_score:
                     best_score = avg
                     best_id = sid
+                    if best_score >= 0.99:
+                        break
         return best_id, round(best_score, 4)
 
     def calibration_summary(self) -> dict[str, dict[str, int]]:

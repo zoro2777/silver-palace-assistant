@@ -68,7 +68,8 @@ class VisionEngine:
         try:
             from rapidocr_onnxruntime import RapidOCR
 
-            self._ocr_engine = RapidOCR()
+            # Game UI text is horizontal; disabling angle classification speeds up OCR ~2x.
+            self._ocr_engine = RapidOCR(use_cls=False)
         except Exception:
             self._ocr_engine = None
         return self._ocr_engine
@@ -82,7 +83,15 @@ class VisionEngine:
         ocr = self._ensure_ocr()
         if ocr is None:
             return []
-        roi = crop_roi(frame, rect)
+        h, w = frame.shape[:2]
+        pad = 12 if (rect.width < 260 or rect.height < 90) else 0
+        padded = Rect(
+            max(0, rect.x1 - pad),
+            max(0, rect.y1 - pad),
+            min(w, rect.x2 + pad),
+            min(h, rect.y2 + pad),
+        )
+        roi = crop_roi(frame, padded)
         if roi.size == 0:
             return []
         res, _ = ocr(roi)
@@ -94,10 +103,10 @@ class VisionEngine:
             xs = [int(p[0]) for p in box]
             ys = [int(p[1]) for p in box]
             global_rect = Rect(
-                rect.x1 + min(xs),
-                rect.y1 + min(ys),
-                rect.x1 + max(xs),
-                rect.y1 + max(ys),
+                padded.x1 + min(xs),
+                padded.y1 + min(ys),
+                padded.x1 + max(xs),
+                padded.y1 + max(ys),
             )
             hits.append((text, conf, global_rect))
         return hits

@@ -112,6 +112,18 @@ class SPContext:
     def save_profile(self) -> Path:
         return self.config_manager.save(self.profile)
 
+    # Real loading-animation wait times observed on SilverPalaceClient-Win64-Shipping.exe
+    SCREEN_LOAD_WAIT_SEC: dict[str, float] = {
+        "property": 3.2,
+        "battle_pass": 4.0,
+        "acquaintances": 4.2,
+        "agenda_daily": 2.0,
+        "gift_shop": 2.0,
+        "mail": 1.6,
+        "main_menu": 1.5,
+        "world": 1.5,
+    }
+
     def goto_screen(self, target_screen: str, start_screen: str | None = None) -> list[RouteStep]:
         """Navigate along the YAML screen_info graph from start/current screen to target."""
         origin = start_screen or self.current_screen
@@ -127,11 +139,11 @@ class SPContext:
             return []
 
         if not route:
-            # Fallback: return to world via ESC then route from world
-            if origin != "world":
+            # Fallback: return to main_menu via ESC then route from main_menu
+            if origin != "main_menu":
                 self.controller.key_press("esc")
-                self.sleep(0.4)
-                route = self.screen_registry.find_route("world", target_screen)
+                self.sleep(1.4)
+                route = self.screen_registry.find_route("main_menu", target_screen)
                 if not route:
                     self.log(f"[路由] 无法从 {origin} 路由到 {target_screen}")
                     return []
@@ -145,7 +157,8 @@ class SPContext:
             else:
                 self.log(f"[路由] {step.from_screen} --(点击 {step.area_name})--> {step.to_screen}")
                 self.controller.click_rect(step.area.rect)
-            self.sleep(0.5)
+            wait_s = self.SCREEN_LOAD_WAIT_SEC.get(step.to_screen, 1.4)
+            self.sleep(wait_s)
             self.current_screen = step.to_screen
         return route
 
