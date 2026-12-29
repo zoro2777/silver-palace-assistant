@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CardWidget,
     CheckBox,
+    ComboBox,
     InfoBar,
+    LineEdit,
     PlainTextEdit,
     PrimaryPushButton,
     PushButton,
@@ -28,6 +31,9 @@ class DashboardPage(ScrollArea):
         self.ctx = ctx
         self._worker: TaskRunnerThread | None = None
         self._paused = False
+        self._countdown_timer: QTimer | None = None
+        self._countdown_remaining = 0
+        self._loading_ui = True
 
         self.setObjectName("dashboard_page")
         self.setWidgetResizable(True)
@@ -53,22 +59,72 @@ class DashboardPage(ScrollArea):
         self.btn_start = PrimaryPushButton("启动一条龙")
         self.btn_pause = PushButton("暂停")
         self.btn_stop = PushButton("紧急停止")
+        self.btn_cancel_countdown = PushButton("取消自动启动")
         self.btn_pause.setEnabled(False)
         self.btn_stop.setEnabled(False)
+        self.btn_cancel_countdown.setVisible(False)
 
         self.dry_run_switch = SwitchButton("离线演练模式 (Dry-Run)")
-        self.dry_run_switch.setChecked(True)
+        self.dry_run_switch.setChecked(self.ctx.dry_run)
 
         self.status_label = BodyLabel("状态：待机")
 
         ctrl_layout.addWidget(self.btn_start)
         ctrl_layout.addWidget(self.btn_pause)
         ctrl_layout.addWidget(self.btn_stop)
+        ctrl_layout.addWidget(self.btn_cancel_countdown)
         ctrl_layout.addSpacing(12)
         ctrl_layout.addWidget(self.dry_run_switch)
         ctrl_layout.addStretch(1)
         ctrl_layout.addWidget(self.status_label)
         layout.addWidget(ctrl_card)
+
+        # One-Dragon automation & launch settings card
+        auto_card = CardWidget()
+        auto_layout = QVBoxLayout(auto_card)
+        auto_layout.setContentsMargins(16, 14, 16, 14)
+        auto_layout.setSpacing(10)
+        auto_layout.addWidget(SubtitleLabel("一条龙自动化设置（打开即清日常）"))
+
+        toggle_row = QHBoxLayout()
+        delay_sec = self.ctx.profile.one_dragon.auto_start_delay_sec
+        self.cb_auto_start = CheckBox(f"打开软件后自动开始一条龙（{delay_sec} 秒倒计时可取消）")
+        self.cb_auto_start.setChecked(self.ctx.profile.one_dragon.auto_start_on_launch)
+        self.cb_auto_launch = CheckBox("游戏未启动时自动拉起")
+        self.cb_auto_launch.setChecked(self.ctx.profile.one_dragon.auto_launch_game)
+        toggle_row.addWidget(self.cb_auto_start)
+        toggle_row.addSpacing(16)
+        toggle_row.addWidget(self.cb_auto_launch)
+        toggle_row.addStretch(1)
+        auto_layout.addLayout(toggle_row)
+
+        exe_row = QHBoxLayout()
+        exe_row.addWidget(BodyLabel("游戏客户端路径："))
+        self.exe_path_input = LineEdit()
+        self.exe_path_input.setPlaceholderText("可选：填写 SilverPalaceClient-Win64-Shipping.exe 绝对路径")
+        self.exe_path_input.setText(self.ctx.profile.window.game_exe_path)
+        self.btn_browse_exe = PushButton("浏览...")
+        self.btn_browse_exe.setFixedWidth(84)
+        exe_row.addWidget(self.exe_path_input, stretch=1)
+        exe_row.addWidget(self.btn_browse_exe)
+        auto_layout.addLayout(exe_row)
+
+        after_row = QHBoxLayout()
+        after_row.addWidget(BodyLabel("完成后动作："))
+        self.after_finish_combo = ComboBox()
+        self.after_finish_combo.addItem("仅发送通知 (notify_only)", userData="notify_only")
+        self.after_finish_combo.addItem("关闭游戏 (close_game)", userData="close_game")
+        self.after_finish_combo.addItem("无操作 (none)", userData="none")
+        for idx in range(self.after_finish_combo.count()):
+            if self.after_finish_combo.itemData(idx) == self.ctx.profile.one_dragon.after_finish:
+                self.after_finish_combo.setCurrentIndex(idx)
+                break
+        self.btn_save_auto = PushButton("保存自动化设置")
+        after_row.addWidget(self.after_finish_combo)
+        after_row.addStretch(1)
+        after_row.addWidget(self.btn_save_auto)
+        auto_layout.addLayout(after_row)
+        layout.addWidget(auto_card)
 
         # Task checklist card
         tasks_card = CardWidget()
@@ -128,6 +184,71 @@ class DashboardPage(ScrollArea):
         self.btn_start.clicked.connect(lambda: self._start_target("one_dragon"))
         self.btn_pause.clicked.connect(self._toggle_pause)
         self.btn_stop.clicked.connect(self._stop_worker)
+        self.btn_cancel_countdown.clicked.connect(lambda: self.cancel_auto_countdown(silent=False))
+        self.cb_auto_start.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
+        self.cb_auto_launch.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
+        self.after_finish_combo.currentIndexChanged.connect(lambda _i: self._save_automation_settings(silent=True))
+        self.exe_path_input.editingFinished.connect(lambda: self._save_automation_settings(silent=True))
+        self.btn_browse_exe.clicked.connect(self._browse_game_exe)
+        self.btn_save_auto.clicked.connect(lambda: self._save_automation_settings(silent=False))
+        self._loading_ui = False
+
+    def _browse_game_exe(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择《白银之城》游戏客户端可执行文件",
+            self.exe_path_input.text().strip(),
+            "Executable Files (*.exe);;All Files (*)",
+        )
+        if path:
+            self.exe_path_input.setText(path)
+            self._save_automation_settings(silent=False)
+
+    def _save_automation_settings(self, silent: bool = False) -> None:
+        if self._loading_ui:
+            return
+        od = self.ctx.profile.one_dragon
+        od.auto_start_on_launch = self.cb_auto_start.isChecked()
+        od.auto_launch_game = self.cb_auto_launch.isChecked()
+        after_val = self.after_finish_combo.currentData()
+        if after_val in ("none", "close_game", "notify_only"):
+            od.after_finish = after_val
+        self.ctx.profile.window.game_exe_path = self.exe_path_input.text().strip()
+        self.ctx.save_profile()
+        if not silent:
+            InfoBar.success("已保存", "一条龙自动化与启动设置已保存", parent=self)
+
+    def start_auto_countdown(self, delay_sec: int | None = None) -> None:
+        """Start a cancellable countdown before triggering One-Dragon (never used in dry_run)."""
+        if self.ctx.dry_run:
+            return
+        self.cancel_auto_countdown(silent=True)
+        seconds = self.ctx.profile.one_dragon.auto_start_delay_sec if delay_sec is None else delay_sec
+        self._countdown_remaining = max(1, int(seconds))
+        self.btn_cancel_countdown.setVisible(True)
+        self.status_label.setText(f"状态：{self._countdown_remaining} 秒后自动启动一条龙（可取消）")
+        self._countdown_timer = QTimer(self)
+        self._countdown_timer.setInterval(1000)
+        self._countdown_timer.timeout.connect(self._on_countdown_tick)
+        self._countdown_timer.start()
+
+    def cancel_auto_countdown(self, silent: bool = False) -> None:
+        if self._countdown_timer is not None:
+            self._countdown_timer.stop()
+            self._countdown_timer.deleteLater()
+            self._countdown_timer = None
+        self._countdown_remaining = 0
+        self.btn_cancel_countdown.setVisible(False)
+        if not silent:
+            self.status_label.setText("状态：已取消自动启动")
+
+    def _on_countdown_tick(self) -> None:
+        self._countdown_remaining -= 1
+        if self._countdown_remaining <= 0:
+            self.cancel_auto_countdown(silent=True)
+            self._start_target("one_dragon")
+            return
+        self.status_label.setText(f"状态：{self._countdown_remaining} 秒后自动启动一条龙（可取消）")
 
     def _sync_task_toggle(self, task_id: str) -> None:
         checked = self._task_checks[task_id].isChecked()
@@ -145,6 +266,7 @@ class DashboardPage(ScrollArea):
         self.ctx.save_profile()
 
     def _start_target(self, target: str) -> None:
+        self.cancel_auto_countdown(silent=True)
         if self._worker is not None and self._worker.isRunning():
             InfoBar.warning("任务运行中", "请先停止当前任务再启动新任务", parent=self)
             return
@@ -176,6 +298,7 @@ class DashboardPage(ScrollArea):
         self.status_label.setText("状态：已暂停" if self._paused else "状态：运行中")
 
     def _stop_worker(self) -> None:
+        self.cancel_auto_countdown(silent=False)
         if self._worker is not None:
             self._worker.request_stop()
             self.status_label.setText("状态：正在停止...")

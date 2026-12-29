@@ -41,15 +41,18 @@ def build_stamina_plan(
             if domain is None:
                 continue
             runs = min(target.runs, remaining_cap)
-            cost = domain.stamina_cost_2x if target.reward_multiplier == 2 else domain.stamina_cost_1x
+            effective_mult: Literal[1, 2] = (
+                1 if domain.stamina_cost_1x == domain.stamina_cost_2x else target.reward_multiplier
+            )
+            cost = domain.stamina_cost_2x if effective_mult == 2 else domain.stamina_cost_1x
             plan.append(
                 PlannedDomainRun(
                     domain_id=domain.domain_id,
                     domain_name=domain.name,
                     runs=runs,
-                    reward_multiplier=target.reward_multiplier,
+                    reward_multiplier=effective_mult,
                     stamina_per_run=cost,
-                    reason="自定义目标",
+                    reason=f"自定义目标（{domain.category_group}）",
                 )
             )
             remaining_cap -= runs
@@ -75,7 +78,10 @@ def build_stamina_plan(
         if goal.farm_motivation_card:
             domain_candidates.append(("motivation_domain", 1, f"培养 {char_name} (动机卡强化)"))
         if goal.farm_revelation_gear:
-            domain_candidates.append(("revelation_domain", 1, f"培养 {char_name} (启示装备)"))
+            gear_domain_id = (
+                "gear_wolf_hunt" if catalog.get_domain("gear_wolf_hunt") is not None else "revelation_domain"
+            )
+            domain_candidates.append((gear_domain_id, 1, f"培养 {char_name} (行装整顿/启示装备)"))
 
         for d_id, desired_runs, reason in domain_candidates:
             if remaining_cap <= 0:
@@ -84,7 +90,8 @@ def build_stamina_plan(
             if domain is None:
                 continue
             runs = min(desired_runs, remaining_cap)
-            mult = goal.reward_multiplier or settings.default_reward_multiplier
+            raw_mult = goal.reward_multiplier or settings.default_reward_multiplier
+            mult: Literal[1, 2] = 1 if domain.stamina_cost_1x == domain.stamina_cost_2x else raw_mult
             cost = domain.stamina_cost_2x if mult == 2 else domain.stamina_cost_1x
             plan.append(
                 PlannedDomainRun(

@@ -5,10 +5,9 @@ from __future__ import annotations
 import time
 from dataclasses import asdict, dataclass
 
-import cv2
-
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.resolution import BASE_HEIGHT, BASE_WIDTH
+from sp_assistant.core.vision import save_image_safe
 
 
 @dataclass
@@ -84,12 +83,9 @@ def run_environment_probe(ctx: SPContext, save_capture: bool = True) -> ProbeRep
             notes.append("截屏平均亮度 < 1.0（疑似黑屏）：请尝试切换游戏为无边框/窗口模式。")
         if save_capture:
             out_dir = ctx.project_root / "captures"
-            out_dir.mkdir(parents=True, exist_ok=True)
             out_file = out_dir / f"probe_{time.strftime('%Y%m%d_%H%M%S')}.png"
-            ok, encoded = cv2.imencode(".png", frame)
-            if ok:
-                out_file.write_bytes(encoded.tobytes())
-                capture_path_str = str(out_file)
+            save_image_safe(frame, out_file, mask_uid=True)
+            capture_path_str = str(out_file)
         sid, score = ctx.screen_registry.detect_screen(frame, ctx.vision)
         if sid:
             detected_screen = f"{sid} (score={score})"

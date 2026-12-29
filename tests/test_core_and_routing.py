@@ -35,3 +35,19 @@ def test_screen_registry_loads_and_routes_bfs():
 
     route_direct = reg.find_route("world", "stamina_domains")
     assert [s.to_screen for s in route_direct] == ["main_menu", "agenda_daily", "stamina_domains"]
+
+
+def test_uid_privacy_mask_blacks_out_bottom_left_on_1080p_and_900p():
+    import numpy as np
+
+    from sp_assistant.core.vision import mask_uid_region
+
+    for w, h in [(1920, 1080), (1600, 900)]:
+        raw = np.full((h, w, 3), 200, dtype=np.uint8)
+        masked = mask_uid_region(raw)
+        # Bottom-left UID area must be blacked out (0)
+        assert int(masked[h - 10, 50].sum()) == 0
+        # Top-right area must remain completely untouched (200 * 3 = 600)
+        assert int(masked[20, w - 20].sum()) == 600
+        # Original frame is not mutated in place
+        assert int(raw[h - 10, 50].sum()) == 600

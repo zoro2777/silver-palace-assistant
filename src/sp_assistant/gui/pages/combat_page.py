@@ -95,9 +95,71 @@ class CombatPage(ScrollArea):
     def _selected_team_id(self) -> str:
         return str(self.team_combo.currentData() or "burn_break_afu")
 
+    @staticmethod
+    def _format_actions(actions: object) -> str:
+        if not actions or not isinstance(actions, list):
+            return ""
+        parts: list[str] = []
+        for act in actions:
+            if isinstance(act, dict):
+                op = act.get("op", "")
+                target = act.get("target", "")
+                repeat = act.get("repeat", 1)
+            else:
+                op = getattr(act, "op", str(act))
+                target = getattr(act, "target", "")
+                repeat = getattr(act, "repeat", 1)
+            token = f"{op} {target}".strip()
+            if repeat and repeat != 1:
+                token = f"{token}(×{repeat})"
+            parts.append(token)
+        return " -> ".join(parts)
+
+    @staticmethod
+    def _format_condition(cond: object) -> str:
+        if not cond:
+            return ""
+        if hasattr(cond, "model_dump"):
+            data = cond.model_dump(exclude_defaults=True)
+            if not data:
+                return "always"
+            return ", ".join(f"{k}={v}" for k, v in data.items())
+        if isinstance(cond, dict):
+            non_empty = {k: v for k, v in cond.items() if v not in (None, "", [], False)}
+            return ", ".join(f"{k}={v}" for k, v in non_empty.items()) if non_empty else "always"
+        if isinstance(cond, list):
+            return " & ".join(str(c) for c in cond)
+        return str(cond)
+
+    @classmethod
+    def _format_conditional_rule(cls, idx: int, rule: object) -> str:
+        get = rule.get if isinstance(rule, dict) else lambda k, d=None: getattr(rule, k, d)
+        name = get("name", None) or get("rule_name", None) or f"规则#{idx}"
+        priority = get("priority", None)
+        cond = (
+            get("condition", None)
+            or get("when", None)
+            or get("conditions", None)
+            or get("trigger", None)
+            or ""
+        )
+        cond_str = cls._format_condition(cond)
+        cooldown = get("cooldown_sec", None)
+        actions_str = cls._format_actions(get("actions", []))
+        meta: list[str] = []
+        if priority is not None:
+            meta.append(f"P{priority}")
+        if cond_str:
+            meta.append(f"if {cond_str}")
+        if cooldown is not None and cooldown != 0:
+            meta.append(f"CD {cooldown}s")
+        meta_txt = f" [{' | '.join(meta)}]" if meta else ""
+        return f"{idx:02d}. {name}{meta_txt} => {actions_str or '(无动作)'}"
+
     def _render_team_detail(self) -> None:
         tid = self._selected_team_id()
         team = self.repo.get_team(tid)
+        conditional_rules = list(getattr(team, "conditional_rules", []) or [])
         member_names = []
         for cid in team.members:
             ch = self.repo.get_character(cid)
@@ -106,7 +168,10 @@ class CombatPage(ScrollArea):
             f"配队名称：{team.name}",
             f"来源说明：{team.source_notes}",
             f"四人小队：{' / '.join(member_names)}",
-            f"起手轴步骤数：{len(team.opener)} | 主循环步骤数：{len(team.loop)} | 反应规则：{len(team.reactive_rules)}",
+            (
+                f"起手轴步骤数：{len(team.opener)} | 主循环步骤数：{len(team.loop)} | "
+                f"反应规则：{len(team.reactive_rules)} | 条件规则：{len(conditional_rules)}"
+            ),
             "",
             "--- 起手轴 (Opener) ---",
         ]
@@ -115,6 +180,21 @@ class CombatPage(ScrollArea):
         lines.append("\n--- 主循环 (Loop) ---")
         for idx, act in enumerate(team.loop, start=1):
             lines.append(f"{idx:02d}. {act.op} {act.target} (×{act.repeat})  # {act.comment}")
+        lines.append("\n--- 反应触发规则 (Reactive Rules) ---")
+        if team.reactive_rules:
+            for idx, rr in enumerate(team.reactive_rules, start=1):
+                lines.append(
+                    f"{idx:02d}. {rr.name} [trigger={rr.trigger} | CD {rr.cooldown_sec}s] => "
+                    f"{self._format_actions(rr.actions)}"
+                )
+        else:
+            lines.append("（无）")
+        lines.append("\n--- 条件优先级规则 (Conditional Rules) ---")
+        if conditional_rules:
+            for idx, cr in enumerate(conditional_rules, start=1):
+                lines.append(self._format_conditional_rule(idx, cr))
+        else:
+            lines.append("（当前配队未配置额外条件规则）")
         self.detail_box.setPlainText("\n".join(lines))
 
     def _apply_team(self) -> None:

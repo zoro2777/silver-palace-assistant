@@ -71,6 +71,35 @@ class StaminaSettings(BaseModel):
         ]
     )
 
+    def get_custom_target(self, domain_id: str) -> CustomDomainTarget | None:
+        for target in self.custom_targets:
+            if target.domain_id == domain_id:
+                return target
+        return None
+
+    def set_custom_target(
+        self,
+        domain_id: str,
+        *,
+        enabled: bool,
+        runs: int = 2,
+        reward_multiplier: Literal[1, 2] = 2,
+    ) -> CustomDomainTarget:
+        existing = self.get_custom_target(domain_id)
+        if existing is not None:
+            existing.enabled = enabled
+            existing.runs = runs
+            existing.reward_multiplier = reward_multiplier
+            return existing
+        target = CustomDomainTarget(
+            domain_id=domain_id,
+            runs=runs,
+            reward_multiplier=reward_multiplier,
+            enabled=enabled,
+        )
+        self.custom_targets.append(target)
+        return target
+
 
 class HilbertHotelSettings(BaseModel):
     enabled: bool = True
@@ -125,6 +154,9 @@ class OneDragonSettings(BaseModel):
             "daily_claims",
         ]
     )
+    auto_start_on_launch: bool = False
+    auto_start_delay_sec: int = 5
+    auto_launch_game: bool = False
     after_finish: Literal["none", "close_game", "notify_only"] = "notify_only"
 
 

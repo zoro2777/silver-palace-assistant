@@ -8,7 +8,40 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from sp_assistant.core.resolution import Point, Rect
+from sp_assistant.core.resolution import BASE_HEIGHT, BASE_WIDTH, Point, Rect
+
+# Bottom-left UID & latency HUD region in 1920x1080 logical coordinates (privacy mask)
+UID_MASK_RECT_1080P = Rect(0, 1020, 360, 1080)
+
+
+def mask_uid_region(frame: np.ndarray) -> np.ndarray:
+    """Return a copy of `frame` with the bottom-left UID/network HUD blacked out.
+
+    Automatically scales the 1080p logical UID mask to match `frame`'s actual resolution.
+    """
+    out = frame.copy()
+    h, w = out.shape[:2]
+    if h <= 0 or w <= 0:
+        return out
+    sx = w / float(BASE_WIDTH)
+    sy = h / float(BASE_HEIGHT)
+    x1 = max(0, min(w, round(UID_MASK_RECT_1080P.x1 * sx)))
+    y1 = max(0, min(h, round(UID_MASK_RECT_1080P.y1 * sy)))
+    x2 = max(x1, min(w, round(UID_MASK_RECT_1080P.x2 * sx)))
+    y2 = max(y1, min(h, round(UID_MASK_RECT_1080P.y2 * sy)))
+    out[y1:y2, x1:x2] = 0
+    return out
+
+
+def save_image_safe(frame: np.ndarray, out_path: Path, mask_uid: bool = True) -> Path:
+    """Encode and save a BGR image safely (Unicode-path friendly) with mandatory UID masking."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img = mask_uid_region(frame) if mask_uid else frame
+    ok, encoded = cv2.imencode(out_path.suffix or ".png", img)
+    if not ok:
+        raise RuntimeError(f"Failed to encode image for {out_path}")
+    out_path.write_bytes(encoded.tobytes())
+    return out_path
 
 
 @dataclass

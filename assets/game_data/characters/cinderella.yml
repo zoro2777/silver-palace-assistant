@@ -1,39 +1,46 @@
 character_id: cinderella
-name: 灰姑娘（雷可司）
+name: 厄什栗·灰姑娘
 role: main_dps
+combat_class: 凶手
+faction: 雷可司
 reactor_element: silver
 rarity: 5
 normal_attack:
   key: lmb
   hold_sec: 0.08
-  description: 连续轻击积攒爆发资源
+  description: 连续轻击积攒爆发与处决资源
 heavy_attack:
   key: lmb
   hold_sec: 0.45
-  description: 重击强化爆发
+  description: 重击强化爆发收尾
 skill:
   key: e
   cooldown_sec: 6.0
   hold_sec: 0.08
-  description: 核心输出战技
+  description: 凶手核心战技输出，吃满增伤与减防后打出高额倍率
 ultimate:
   key: q
   cooldown_sec: 16.0
   hold_sec: 0.08
-  description: 高倍率清场/首领绝技
+  description: 高倍率清场与首领爆发绝技
 dodge:
   key: shift
   cooldown_sec: 0.6
+  description: 滑步取消后摇并规避敌方重击
 parry_or_ambush:
   key: rmb
   cooldown_sec: 1.0
+  description: 化解敌方闪光攻击并迅速反打
 execution:
   key: f
   cooldown_sec: 2.0
+  description: 破盾处决终结技
 growth_domains:
   - ascension_silver_domain
+  - skill_domain
   - exp_domain
 favorite_gifts:
   - silver_pocket_watch
-  - velvet_rose_brooch
-community_notes: T0 主C核心，依赖红蔷薇暴伤拐与馨西亚二世聚怪增伤后进场倾泻爆发。
+  - eternal_bouquet
+  - exotic_attire
+community_notes: 凶手职业战技输出核心，搭配红蔷薇暴伤减防、馨西亚二世聚怪增伤或库拉蒂护盾保护时爆发极稳。

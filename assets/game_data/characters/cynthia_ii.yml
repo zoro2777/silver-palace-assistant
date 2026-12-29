@@ -1,6 +1,8 @@
 character_id: cynthia_ii
 name: 馨西亚二世
 role: support
+combat_class: 英雄
+faction: 皇室甜品派
 reactor_element: support
 rarity: 5
 normal_attack:
@@ -14,12 +16,12 @@ skill:
   key: e
   cooldown_sec: 8.0
   hold_sec: 0.08
-  description: 团队增伤与增益刷新
+  description: 团队增伤与增益状态刷新
 ultimate:
   key: q
   cooldown_sec: 16.0
   hold_sec: 0.08
-  description: 强力聚怪 + 甜度全队增伤
+  description: 强力聚怪 + 全队增伤领域
 dodge:
   key: shift
   cooldown_sec: 0.65
@@ -31,7 +33,11 @@ execution:
   cooldown_sec: 2.0
 growth_domains:
   - exp_domain
-  - skill_domain
+  - skill_hero_domain
+  - motivation_domain
 favorite_gifts:
-  - victorian_tea_set
-community_notes: 百搭通用增伤与聚怪核心，起手登场蓄力+E/Q后立即切主C爆发。
+  - ornamental_silver_creature
+  - exotic_attire
+  - foliage_plant
+  - vintage_vinyl
+community_notes: 百搭通用增伤聚怪核心，起手登场蓄力+E/Q刷新 team_buff_cynthia 后立即切主C爆发。

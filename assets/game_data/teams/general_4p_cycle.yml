@@ -1,55 +1,136 @@
 team_id: general_4p_cycle
-name: 通用四人轮切保底排轴
+name: 通用四人轮切状态机排轴（全配队保底）
 author: Silver Palace Assistant Builtin
-source_notes: 任意四人小队通用，不挑角色，依次切人打 E/Q + 普攻，适合开荒/旅馆临时换阵。
+source_notes: 任意四人小队通用，基于 1~4 号位槽位条件规则自动维持 4 号位护盾与 3 号位增伤，适合开荒/希尔伯特旅馆临时换阵。
 members:
   - detective
   - afu
   - cynthia_ii
   - sustain_generic
-tick_interval_sec: 0.15
+tick_interval_sec: 0.14
+auto_lock_interval_sec: 4.5
+lock_target_key: mmb
+camera_recenter_interval_sec: 9.0
 opener:
+  - op: lock_target
+    comment: 锁定当前目标
   - op: switch
     target: "4"
     comment: 4号位生存起手
   - op: skill
+  - op: set_state
+    state_name: shield_up
+    ttl_sec: 12.0
+    comment: 标记4号位护盾 12s
   - op: switch
     target: "3"
     comment: 3号位辅助起手
   - op: skill
   - op: ultimate
+  - op: set_state
+    state_name: team_buff_support
+    ttl_sec: 9.5
+    comment: 标记3号位辅助增伤 9.5s
   - op: switch
     target: "1"
-    comment: 切1号位主C
+    comment: 切1号位站场输出
+conditional_rules:
+  - name: 4号位护盾续杯
+    priority: 90
+    cooldown_sec: 9.5
+    when:
+      state_missing:
+        - shield_up
+      skill_ready: "4"
+    actions:
+      - op: switch
+        target: "4"
+        comment: 护盾到期切4号位补盾
+      - op: skill
+      - op: set_state
+        state_name: shield_up
+        ttl_sec: 12.0
+      - op: switch
+        target: "1"
+  - name: 3号位增伤续杯
+    priority: 80
+    cooldown_sec: 7.5
+    when:
+      state_missing:
+        - team_buff_support
+      skill_ready: "3"
+    actions:
+      - op: switch
+        target: "3"
+        comment: 辅助增伤到期切3号位补拐
+      - op: skill
+      - op: set_state
+        state_name: team_buff_support
+        ttl_sec: 9.5
+      - op: switch
+        target: "1"
+  - name: 1号位满拐战技爆发
+    priority: 65
+    cooldown_sec: 6.0
+    when:
+      active_character: "1"
+      state_active:
+        - team_buff_support
+      skill_ready: true
+    actions:
+      - op: skill
+        comment: 1号位战技爆发
+      - op: attack
+        repeat: 3
+        interval_sec: 0.13
+      - op: dodge
+        comment: 闪避取消后摇
 loop:
-  - op: skill
-    comment: 1号位战技
-  - op: attack
-    repeat: 4
-    interval_sec: 0.14
-  - op: ultimate
-  - op: switch
-    target: "2"
-    comment: 切2号位副C
-  - op: skill
   - op: attack
     repeat: 3
     interval_sec: 0.14
+    comment: 1号位普攻衔接
   - op: switch
-    target: "3"
-    comment: 切3号位补辅助
+    target: "2"
+    comment: 切2号位副C补轴
   - op: skill
+    comment: 2号位战技
+  - op: attack
+    repeat: 2
+    interval_sec: 0.14
   - op: switch
     target: "1"
     comment: 回到1号位
 reactive_rules:
   - name: 通用化解
     trigger: parry_flash
-    cooldown_sec: 1.8
+    priority: 120
+    cooldown_sec: 1.6
     actions:
       - op: parry
+        comment: 通用完美化解
+      - op: attack
+        repeat: 2
+        interval_sec: 0.12
   - name: 通用处决
     trigger: execution_prompt
+    priority: 115
     cooldown_sec: 2.5
     actions:
       - op: execute
+        comment: 通用破盾处决
+  - name: 4号位低血量救急
+    trigger: low_hp
+    priority: 110
+    cooldown_sec: 9.0
+    actions:
+      - op: switch
+        target: "4"
+        comment: 低血量切4号位生存急救
+      - op: skill
+      - op: ultimate
+      - op: set_state
+        state_name: shield_up
+        ttl_sec: 12.0
+      - op: switch
+        target: "1"

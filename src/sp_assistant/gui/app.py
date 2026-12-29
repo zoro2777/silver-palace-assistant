@@ -36,10 +36,19 @@ class SilverPalaceMainWindow(FluentWindow):
         self.addSubInterface(self.tasks_page, FluentIcon.SETTING, "日常/周常配置")
         self.addSubInterface(self.probe_page, FluentIcon.CAMERA, "环境探针与建档")
 
+        if not dry_run and self.ctx.profile.one_dragon.auto_start_on_launch:
+            self.dashboard_page.start_auto_countdown(
+                self.ctx.profile.one_dragon.auto_start_delay_sec
+            )
 
-def launch_gui(instance_id: str = "01") -> int:
+    def closeEvent(self, event) -> None:
+        self.dashboard_page.cancel_auto_countdown(silent=True)
+        super().closeEvent(event)
+
+
+def launch_gui(instance_id: str = "01", dry_run: bool = True) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     setTheme(Theme.AUTO)
-    win = SilverPalaceMainWindow(instance_id=instance_id, dry_run=True)
+    win = SilverPalaceMainWindow(instance_id=instance_id, dry_run=dry_run)
     win.show()
     return app.exec()

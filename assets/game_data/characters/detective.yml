@@ -1,6 +1,8 @@
 character_id: detective
 name: 主角（侦探）
 role: sub_dps
+combat_class: 英雄
+faction: 侦探事务所
 reactor_element: physical
 rarity: 5
 normal_attack:
@@ -33,8 +35,11 @@ execution:
   cooldown_sec: 2.0
 growth_domains:
   - ascension_silver_domain
+  - skill_hero_domain
   - exp_domain
 favorite_gifts:
   - silver_pocket_watch
-  - brass_goggles
-community_notes: 副C/补轴位，完美化解收益高，负责填补主C技能真空期。
+  - honey_gin
+  - key_intel
+  - magic_poker
+community_notes: 英雄副C/补轴位，完美化解收益极高，负责填补主C技能真空期与破绽衔接。

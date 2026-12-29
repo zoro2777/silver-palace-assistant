@@ -1,100 +1,272 @@
+# 《白银之城》「待办事项 -> 历练」全部真实副本清单（26 项）
+# 注：默认刷取模式为游戏自带的「培养目标」，同时支持在 GUI 中对以下 5 大分类逐项勾选刷取与否及单/双倍领奖。
 domains:
-  # 日常筹备（30精力单倍 / 60精力双倍）
+  # ==================== 1. 日常筹备（3 项，30/60 精力） ====================
   - domain_id: exp_domain
-    name: 实战锻炼（阅历提升材料）
+    name: 实战锻炼
     category: exp
+    category_group: 日常筹备
     stamina_cost_1x: 30
     stamina_cost_2x: 60
     screen_tab_text: 实战锻炼
     category_tab_area: 日常筹备分类
-    description: 产出角色阅历经验提升材料
+    scroll_axis: none
+    description: 阅历提升材料（角色经验）
   - domain_id: motivation_domain
-    name: 动机分析（动机升级材料）
+    name: 动机分析
     category: motivation_card
+    category_group: 日常筹备
     stamina_cost_1x: 30
     stamina_cost_2x: 60
     screen_tab_text: 动机分析
     category_tab_area: 日常筹备分类
-    description: 产出武器/动机卡升级强化材料
+    scroll_axis: none
+    description: 动机升级材料（武器/动机卡）
   - domain_id: currency_domain
-    name: 资金筹集（盎司）
+    name: 资金筹集
     category: currency
+    category_group: 日常筹备
     stamina_cost_1x: 30
     stamina_cost_2x: 60
     screen_tab_text: 资金筹集
     category_tab_area: 日常筹备分类
-    description: 产出通用货币盎司
-  # 潜质探索（属性突破材料）
+    scroll_axis: none
+    description: 盎司（通用养成货币）
+
+  # ==================== 2. 潜质探索（7 项，30/60 精力，纵向滚动） ====================
   - domain_id: ascension_fire_domain
-    name: 燃烧实验（潜质突破-燃烧）
+    name: 燃烧实验
     category: ascension
+    category_group: 潜质探索
     stamina_cost_1x: 30
     stamina_cost_2x: 60
     screen_tab_text: 燃烧实验
     category_tab_area: 潜质探索分类
-    description: 产出燃烧属性潜质突破材料
+    scroll_axis: vertical
+    description: 潜质突破材料-燃烧
   - domain_id: ascension_condense_domain
-    name: 凝结实验（潜质突破-凝结）
+    name: 凝结实验
     category: ascension
+    category_group: 潜质探索
     stamina_cost_1x: 30
     stamina_cost_2x: 60
     screen_tab_text: 凝结实验
     category_tab_area: 潜质探索分类
-    description: 产出凝结属性潜质突破材料
+    scroll_axis: vertical
+    description: 潜质突破材料-凝结
   - domain_id: ascension_electric_domain
-    name: 电激实验（潜质突破-电激）
+    name: 电激实验
     category: ascension
+    category_group: 潜质探索
     stamina_cost_1x: 30
     stamina_cost_2x: 60
     screen_tab_text: 电激实验
     category_tab_area: 潜质探索分类
-    description: 产出电激属性潜质突破材料
+    scroll_axis: vertical
+    description: 潜质突破材料-电激
   - domain_id: ascension_gravity_domain
-    name: 重力实验（潜质突破-重力）
+    name: 重力实验
     category: ascension
+    category_group: 潜质探索
     stamina_cost_1x: 30
     stamina_cost_2x: 60
     screen_tab_text: 重力实验
     category_tab_area: 潜质探索分类
-    description: 产出重力属性潜质突破材料
-  - domain_id: ascension_silver_domain
-    name: 纯化实验（潜质突破-纯化）
+    scroll_axis: vertical
+    description: 潜质突破材料-重力
+  - domain_id: ascension_radiation_domain
+    name: 辐射实验
     category: ascension
+    category_group: 潜质探索
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 辐射实验
+    category_tab_area: 潜质探索分类
+    scroll_axis: vertical
+    description: 潜质突破材料-辐射
+  - domain_id: ascension_silver_domain
+    name: 纯化实验
+    category: ascension
+    category_group: 潜质探索
     stamina_cost_1x: 30
     stamina_cost_2x: 60
     screen_tab_text: 纯化实验
     category_tab_area: 潜质探索分类
-    description: 产出纯化属性潜质突破材料
-  # 手法积累（职业技能材料）
-  - domain_id: skill_domain
-    name: 凶手的执意（手法钻研-凶手）
-    category: skill
+    scroll_axis: vertical
+    description: 潜质突破材料-纯化
+  - domain_id: ascension_corrupt_domain
+    name: 腐化实验
+    category: ascension
+    category_group: 潜质探索
     stamina_cost_1x: 30
     stamina_cost_2x: 60
-    screen_tab_text: 凶手的执意
-    category_tab_area: 手法积累分类
-    description: 产出凶手职业手法钻研材料（如厄什栗·灰姑娘）
+    screen_tab_text: 腐化实验
+    category_tab_area: 潜质探索分类
+    scroll_axis: vertical
+    description: 潜质突破材料-腐化
+
+  # ==================== 3. 行装整顿（8 项，30/60 精力，横向滚轮列表） ====================
+  - domain_id: gear_wolf_hunt
+    name: 狼王的狩猎
+    category: revelation
+    category_group: 行装整顿
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 狼王的狩猎
+    category_tab_area: 行装整顿分类
+    scroll_axis: horizontal
+    description: 火与炽（燃烧战技输出）；城市的螺丝（战技压制）
+  - domain_id: gear_inspector_control
+    name: 督察的管制
+    category: revelation
+    category_group: 行装整顿
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 督察的管制
+    category_tab_area: 行装整顿分类
+    scroll_axis: horizontal
+    description: 嗨，方块杰克（重力战技压制）；狩猎与被猎（战技输出）
+  - domain_id: gear_rebel_unrest
+    name: 乱党的骚动
+    category: revelation
+    category_group: 行装整顿
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 乱党的骚动
+    category_tab_area: 行装整顿分类
+    scroll_axis: horizontal
+    description: 服务与保护（电激谐振输出）；精英主义（谐振压制）
+  - domain_id: gear_rolling_stone
+    name: 滚石的炮火
+    category: revelation
+    category_group: 行装整顿
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 滚石的炮火
+    category_tab_area: 行装整顿分类
+    scroll_axis: horizontal
+    description: 天授君权（重力战技输出）；生命伪像（谐振输出）
+  - domain_id: gear_foreign_challenge
+    name: 异国的挑战
+    category: revelation
+    category_group: 行装整顿
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 异国的挑战
+    category_tab_area: 行装整顿分类
+    scroll_axis: horizontal
+    description: 街头泥土联盟（凝结生存治疗）；侍从的准则（生存治疗）
+  - domain_id: gear_knight_duel
+    name: 骑士的决斗
+    category: revelation
+    category_group: 行装整顿
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 骑士的决斗
+    category_tab_area: 行装整顿分类
+    scroll_axis: horizontal
+    description: 比银河更早的光（战技支援）；医者的宣誓（生存治疗）
+  - domain_id: gear_galloping_lights
+    name: 飞驰的灯影
+    category: revelation
+    category_group: 行装整顿
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 飞驰的灯影
+    category_tab_area: 行装整顿分类
+    scroll_axis: horizontal
+    description: 百年学术积累（纯化谐振压制）；降灵的私语（谐振支援）
+  - domain_id: gear_fugitive_scheme
+    name: 逃犯的计谋
+    category: revelation
+    category_group: 行装整顿
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 逃犯的计谋
+    category_tab_area: 行装整顿分类
+    scroll_axis: horizontal
+    description: 群花与命运（燃烧战技支援）；天生银汤匙（纯化战场支援）
+
+  # ==================== 4. 手法积累（6 项，30/60 精力） ====================
   - domain_id: skill_hero_domain
-    name: 英雄的道路（手法钻研-英雄）
+    name: 英雄的道路
     category: skill
+    category_group: 手法积累
     stamina_cost_1x: 30
     stamina_cost_2x: 60
     screen_tab_text: 英雄的道路
     category_tab_area: 手法积累分类
-    description: 产出英雄职业手法钻研材料
+    scroll_axis: none
+    description: 手法钻研材料-英雄
   - domain_id: skill_guard_domain
-    name: 护卫的刚韧（手法钻研-护卫）
+    name: 护卫的刚韧
     category: skill
+    category_group: 手法积累
     stamina_cost_1x: 30
     stamina_cost_2x: 60
     screen_tab_text: 护卫的刚韧
     category_tab_area: 手法积累分类
-    description: 产出护卫职业手法钻研材料
-  - domain_id: revelation_domain
-    name: 行装整顿（行装装备本）
-    category: revelation
+    scroll_axis: none
+    description: 手法钻研材料-护卫
+  - domain_id: skill_domain
+    name: 凶手的执意
+    category: skill
+    category_group: 手法积累
     stamina_cost_1x: 30
     stamina_cost_2x: 60
-    screen_tab_text: 行装整顿
-    category_tab_area: 行装整顿分类
-    description: 产出角色行装装备套装
+    screen_tab_text: 凶手的执意
+    category_tab_area: 手法积累分类
+    scroll_axis: none
+    description: 手法钻研材料-凶手（如厄什栗·灰姑娘）
+  - domain_id: skill_dead_domain
+    name: 亡者的谕示
+    category: skill
+    category_group: 手法积累
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 亡者的谕示
+    category_tab_area: 手法积累分类
+    scroll_axis: none
+    description: 手法钻研材料-亡者
+  - domain_id: skill_savior_domain
+    name: 救星的援手
+    category: skill
+    category_group: 手法积累
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 救星的援手
+    category_tab_area: 手法积累分类
+    scroll_axis: none
+    description: 手法钻研材料-救星
+  - domain_id: skill_witness_domain
+    name: 证人的裁决
+    category: skill
+    category_group: 手法积累
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 证人的裁决
+    category_tab_area: 手法积累分类
+    scroll_axis: none
+    description: 手法钻研材料-证人
+
+  # ==================== 5. 重案回顾（2 项，60 精力周本） ====================
+  - domain_id: boss_eternity_moment
+    name: 永恒与瞬息
+    category: weekly_boss
+    category_group: 重案回顾
+    stamina_cost_1x: 60
+    stamina_cost_2x: 60
+    screen_tab_text: 永恒与瞬息
+    category_tab_area: 重案回顾分类
+    scroll_axis: none
+    description: 手法钻研核心材料：瓶中小人胚胎（周本 60 精力）
+  - domain_id: boss_farewell_ashes
+    name: 告别与焚毁
+    category: weekly_boss
+    category_group: 重案回顾
+    stamina_cost_1x: 60
+    stamina_cost_2x: 60
+    screen_tab_text: 告别与焚毁
+    category_tab_area: 重案回顾分类
+    scroll_axis: none
+    description: 手法钻研核心材料：不灭的淬火链剑（周本 60 精力）

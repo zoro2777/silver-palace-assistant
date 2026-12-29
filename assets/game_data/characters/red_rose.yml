@@ -1,6 +1,8 @@
 character_id: red_rose
 name: 红蔷薇
 role: sub_dps
+combat_class: 凶手
+faction: 蔷薇结社
 reactor_element: pierce
 rarity: 5
 normal_attack:
@@ -13,12 +15,12 @@ skill:
   key: e
   cooldown_sec: 6.5
   hold_sec: 0.08
-  description: 位移穿刺并施加无视防御/暴伤增益
+  description: 位移穿刺并施加无视防御/暴伤增益（rose_debuff）
 ultimate:
   key: q
   cooldown_sec: 15.0
   hold_sec: 0.08
-  description: 玫瑰领域爆发
+  description: 玫瑰领域爆发补伤
 dodge:
   key: shift
   cooldown_sec: 0.55
@@ -32,7 +34,9 @@ execution:
 growth_domains:
   - ascension_silver_domain
   - skill_domain
+  - exp_domain
 favorite_gifts:
-  - velvet_rose_brooch
-  - victorian_tea_set
-community_notes: 副C兼暴伤/减防拐，常与灰姑娘和馨西亚二世组高配爆发队。
+  - eternal_bouquet
+  - limited_lipstick
+  - vintage_vinyl
+community_notes: 凶手副C兼暴伤/减防拐，常与厄什栗·灰姑娘和馨西亚二世组高配爆发队。

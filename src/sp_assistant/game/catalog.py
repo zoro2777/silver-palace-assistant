@@ -1,4 +1,4 @@
-"""Catalog loader for Silver Palace stamina domains and character affinity gifts."""
+"""Catalog loader for Silver Palace stamina domains (all 6 历练 tabs) and affinity gifts."""
 
 from __future__ import annotations
 
@@ -12,11 +12,21 @@ from pydantic import BaseModel, Field
 class DomainEntry(BaseModel):
     domain_id: str
     name: str
-    category: Literal["exp", "ascension", "skill", "motivation_card", "revelation", "currency"]
+    category: Literal[
+        "exp",
+        "ascension",
+        "skill",
+        "motivation_card",
+        "revelation",
+        "currency",
+        "weekly_boss",
+    ]
+    category_group: str = "日常筹备"
     stamina_cost_1x: int = 30
     stamina_cost_2x: int = 60
     screen_tab_text: str = ""
     category_tab_area: str = ""
+    scroll_axis: Literal["none", "vertical", "horizontal"] = "none"
     description: str = ""
 
 
@@ -24,8 +34,8 @@ class GiftEntry(BaseModel):
     gift_id: str
     name: str
     unit_price: int = 2000
-    currency: str = "silver_coin"
-    shop_tab_text: str = "礼仪杂货"
+    currency: str = "antique_coin"
+    shop_tab_text: str = "礼物"
     preferred_by: list[str] = Field(default_factory=list)
 
 
@@ -59,6 +69,12 @@ class GameCatalog:
 
     def list_domains(self) -> list[DomainEntry]:
         return list(self.domains.values())
+
+    def domains_by_group(self) -> dict[str, list[DomainEntry]]:
+        grouped: dict[str, list[DomainEntry]] = {}
+        for d in self.domains.values():
+            grouped.setdefault(d.category_group, []).append(d)
+        return grouped
 
     def list_gifts(self) -> list[GiftEntry]:
         return list(self.gifts.values())

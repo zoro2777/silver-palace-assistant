@@ -1,0 +1,186 @@
+team_id: cinderella_kulaidi_sustain
+name: 灰姑娘库拉蒂稳健爆发队（厄什栗·灰姑娘+库拉蒂+馨西亚二世+主角）
+author: 社区实机推荐配队 (zzz_o 条件状态机排轴)
+source_notes: 厄什栗·灰姑娘（凶手主C）+ 库拉蒂（潮汐骑士团护卫护盾）+ 馨西亚二世（聚怪增伤）+ 主角（侦探破绽补轴）；高容错稳健挂机刷本与希尔伯特旅馆首选。
+members:
+  - cinderella
+  - kulaidi
+  - cynthia_ii
+  - detective
+tick_interval_sec: 0.12
+auto_lock_interval_sec: 4.0
+lock_target_key: mmb
+camera_recenter_interval_sec: 8.0
+opener:
+  - op: lock_target
+    comment: 开战先手锁定首领目标
+  - op: switch
+    target: kulaidi
+    comment: 库拉蒂潮汐护盾起手保站场
+  - op: skill
+    comment: 施放潮汐护盾与霸体减伤
+  - op: set_state
+    state_name: shield_up
+    ttl_sec: 12.5
+    comment: 标记库拉蒂护盾生效 12.5s
+  - op: switch
+    target: cynthia_ii
+    comment: 切馨西亚二世蓄力+聚怪增伤
+  - op: heavy
+    comment: 登场蓄力触发全队增伤
+  - op: skill
+    comment: 战技刷新团队增益
+  - op: ultimate
+    comment: 绝技强力聚怪
+  - op: set_state
+    state_name: team_buff_cynthia
+    ttl_sec: 10.0
+    comment: 标记馨西亚增伤 10s
+  - op: switch
+    target: cinderella
+    comment: 厄什栗·灰姑娘带盾带拐进场爆发
+conditional_rules:
+  - name: 库拉蒂潮汐护盾续杯
+    priority: 90
+    cooldown_sec: 9.5
+    when:
+      state_missing:
+        - shield_up
+      skill_ready: kulaidi
+    actions:
+      - op: switch
+        target: kulaidi
+        comment: 护盾即将/已断档，切库拉蒂续盾
+      - op: skill
+        comment: 刷新潮汐护盾与抗打断
+      - op: set_state
+        state_name: shield_up
+        ttl_sec: 12.5
+        comment: 刷新 shield_up 12.5s
+      - op: switch
+        target: cinderella
+        comment: 切回厄什栗·灰姑娘
+  - name: 馨西亚全队增伤续杯
+    priority: 80
+    cooldown_sec: 7.5
+    when:
+      state_missing:
+        - team_buff_cynthia
+      skill_ready: cynthia_ii
+    actions:
+      - op: switch
+        target: cynthia_ii
+        comment: 增伤断档切馨西亚二世续杯
+      - op: heavy
+        comment: 登场蓄力补增伤
+      - op: skill
+        comment: 战技补增伤
+      - op: set_state
+        state_name: team_buff_cynthia
+        ttl_sec: 10.0
+        comment: 刷新 team_buff_cynthia 10s
+      - op: switch
+        target: cinderella
+        comment: 切回厄什栗·灰姑娘
+  - name: 厄什栗·灰姑娘盾拐齐备滑步爆发
+    priority: 70
+    cooldown_sec: 6.0
+    when:
+      active_character: cinderella
+      state_active:
+        - shield_up
+        - team_buff_cynthia
+      skill_ready: true
+    actions:
+      - op: skill
+        comment: 厄什栗·灰姑娘核心战技爆发
+      - op: attack
+        repeat: 3
+        interval_sec: 0.12
+        comment: 轻击连段输出
+      - op: heavy
+        comment: 重击强袭收尾
+      - op: dodge
+        comment: 滑步取消重击后摇
+      - op: set_state
+        state_name: cinderella_empowered
+        ttl_sec: 3.5
+        comment: 标记已打完一轮战技爆发，可切侦探补轴
+  - name: 主角侦探破绽补轴
+    priority: 55
+    cooldown_sec: 6.0
+    when:
+      active_character: cinderella
+      state_active:
+        - cinderella_empowered
+      skill_ready: detective
+    actions:
+      - op: switch
+        target: detective
+        comment: 切主角（侦探）打武器切换技补轴
+      - op: skill
+        comment: 侦探破绽压制
+      - op: attack
+        repeat: 2
+        interval_sec: 0.13
+        comment: 侦探连斩回能
+      - op: clear_state
+        state_name: cinderella_empowered
+        comment: 清除补轴标记
+      - op: switch
+        target: cinderella
+        comment: 切回厄什栗·灰姑娘继续爆发
+loop:
+  - op: attack
+    repeat: 3
+    interval_sec: 0.13
+    comment: 灰姑娘轻击连段回能
+  - op: heavy
+    comment: 重击补伤
+  - op: switch
+    target: detective
+    comment: 切主角（侦探）补枪/补刀
+  - op: attack
+    repeat: 2
+    interval_sec: 0.13
+  - op: switch
+    target: cinderella
+    comment: 切回灰姑娘进入下一轮循环
+reactive_rules:
+  - name: 闪光完美化解反击
+    trigger: parry_flash
+    priority: 120
+    cooldown_sec: 1.5
+    actions:
+      - op: parry
+        comment: 检测到敌方闪光立即化解
+      - op: attack
+        repeat: 2
+        interval_sec: 0.12
+        comment: 化解后迅速反打
+  - name: 破盾处决收割
+    trigger: execution_prompt
+    priority: 115
+    cooldown_sec: 2.5
+    actions:
+      - op: execute
+        comment: 触发处决终结技
+  - name: 库拉蒂危急庇护救急
+    trigger: low_hp
+    priority: 110
+    cooldown_sec: 9.0
+    actions:
+      - op: switch
+        target: kulaidi
+        comment: 检测到低血量告警，立即切库拉蒂急救
+      - op: skill
+        comment: 开启潮汐护盾
+      - op: ultimate
+        comment: 施放潮汐骑士团庇护领域抬血减伤
+      - op: set_state
+        state_name: shield_up
+        ttl_sec: 12.5
+        comment: 重置护盾状态 12.5s
+      - op: switch
+        target: cinderella
+        comment: 稳住血线后切回厄什栗·灰姑娘

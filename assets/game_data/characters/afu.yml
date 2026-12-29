@@ -1,12 +1,14 @@
 character_id: afu
 name: 阿芙
 role: main_dps
+combat_class: 凶手
+faction: 白银城邦
 reactor_element: burn
 rarity: 4
 normal_attack:
   key: lmb
   hold_sec: 0.08
-  description: 喷射器平A挂燃烧
+  description: 喷射器平A高频挂燃烧
 heavy_attack:
   key: lmb
   hold_sec: 0.40
@@ -20,7 +22,7 @@ ultimate:
   key: q
   cooldown_sec: 14.0
   hold_sec: 0.08
-  description: 大范围燃烧爆发
+  description: 大范围燃烧破盾爆发
 dodge:
   key: shift
   cooldown_sec: 0.55
@@ -33,7 +35,11 @@ execution:
   cooldown_sec: 2.0
 growth_domains:
   - ascension_fire_domain
+  - skill_domain
   - exp_domain
 favorite_gifts:
-  - brass_goggles
-community_notes: 平民四星战神，社区主流采用「A-E-闪」滑铲取消流打出高额燃烧与破盾效率。
+  - pocket_silver_caliper
+  - bunny_milk_candy
+  - science_frontier_book
+  - lucky_charm
+community_notes: 平民四星燃烧破盾战神，社区主流采用「A-E-闪」滑铲取消后摇流打出高频燃烧与破盾效率。

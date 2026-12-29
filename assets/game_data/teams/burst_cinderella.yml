@@ -1,67 +1,160 @@
 team_id: burst_cinderella
-name: 灰姑娘高配爆发队（灰姑娘+红蔷薇+馨西亚二世）
-author: 社区高配配队参考
-source_notes: 红蔷薇闪避叠玫瑰暴伤减防 -> 馨西亚二世聚怪增伤 -> 灰姑娘进场爆发清场。
+name: 厄什栗·灰姑娘高配爆发队（灰姑娘+红蔷薇+馨西亚二世）
+author: 社区高配配队参考 (zzz_o 条件状态机排轴)
+source_notes: 红蔷薇闪避叠玫瑰暴伤减防（rose_debuff）-> 馨西亚二世聚怪增伤（team_buff_cynthia）-> 厄什栗·灰姑娘满拐爆发清场。
 members:
   - cinderella
   - red_rose
   - cynthia_ii
   - sustain_generic
 tick_interval_sec: 0.12
+auto_lock_interval_sec: 4.0
+lock_target_key: mmb
+camera_recenter_interval_sec: 8.0
 opener:
+  - op: lock_target
+    comment: 开战先手锁定首领目标
   - op: switch
     target: sustain_generic
     comment: 生存位挂盾防打断
   - op: skill
     comment: 生存技起手
+  - op: set_state
+    state_name: shield_up
+    ttl_sec: 12.0
+    comment: 标记护盾生效 12s
   - op: switch
     target: red_rose
-    comment: 红蔷薇进场挂减防/暴伤
+    comment: 红蔷薇进场挂减防与暴伤拐
   - op: dodge
-    comment: 闪避触发玫瑰被动
+    comment: 闪避生成玫瑰被动
   - op: skill
-    comment: 红蔷薇位移穿刺增伤
+    comment: 红蔷薇位移穿刺施加 rose_debuff
+  - op: set_state
+    state_name: rose_debuff
+    ttl_sec: 9.0
+    comment: 标记红蔷薇暴伤减防 9s
   - op: switch
     target: cynthia_ii
-    comment: 馨西亚二世聚怪+甜度增伤
+    comment: 馨西亚二世聚怪+全队增伤
   - op: heavy
     comment: 登场蓄力增伤
   - op: ultimate
     comment: 聚怪绝技
+  - op: set_state
+    state_name: team_buff_cynthia
+    ttl_sec: 10.0
+    comment: 标记馨西亚增伤 10s
   - op: switch
     target: cinderella
-    comment: 灰姑娘进场吃满拐爆发
+    comment: 厄什栗·灰姑娘进场吃满双拐爆发
+conditional_rules:
+  - name: 红蔷薇暴伤减防刷新
+    priority: 85
+    cooldown_sec: 6.5
+    when:
+      state_missing:
+        - rose_debuff
+      skill_ready: red_rose
+    actions:
+      - op: switch
+        target: red_rose
+        comment: rose_debuff 过期，切红蔷薇补暴伤与减防
+      - op: dodge
+        comment: 闪避触发玫瑰暴伤
+      - op: skill
+        comment: 红蔷薇战技续杯
+      - op: set_state
+        state_name: rose_debuff
+        ttl_sec: 9.0
+        comment: 刷新 rose_debuff 9s
+      - op: switch
+        target: cinderella
+        comment: 切回厄什栗·灰姑娘
+  - name: 馨西亚聚怪增伤刷新
+    priority: 80
+    cooldown_sec: 7.5
+    when:
+      state_missing:
+        - team_buff_cynthia
+      skill_ready: cynthia_ii
+    actions:
+      - op: switch
+        target: cynthia_ii
+        comment: 馨西亚增伤断档，切出补拐
+      - op: heavy
+        comment: 登场蓄力补增伤
+      - op: skill
+        comment: 战技刷新全队增伤
+      - op: set_state
+        state_name: team_buff_cynthia
+        ttl_sec: 10.0
+        comment: 刷新 team_buff_cynthia 10s
+      - op: switch
+        target: cinderella
+        comment: 切回厄什栗·灰姑娘
+  - name: 灰姑娘满拐战技滑步爆发
+    priority: 70
+    cooldown_sec: 6.0
+    when:
+      active_character: cinderella
+      state_active:
+        - rose_debuff
+        - team_buff_cynthia
+      skill_ready: true
+    actions:
+      - op: skill
+        comment: 厄什栗·灰姑娘满拐战技核心爆发
+      - op: set_state
+        state_name: cinderella_burst_window
+        ttl_sec: 3.5
+      - op: attack
+        repeat: 3
+        interval_sec: 0.12
+        comment: 轻击连段倾泻输出
+      - op: heavy
+        comment: 重击爆发收尾
+      - op: dodge
+        comment: 滑步取消重击后摇
+      - op: clear_state
+        state_name: cinderella_burst_window
+  - name: 灰姑娘满拐绝技清场
+    priority: 65
+    cooldown_sec: 15.0
+    when:
+      active_character: cinderella
+      state_active:
+        - rose_debuff
+        - team_buff_cynthia
+      ultimate_ready: true
+    actions:
+      - op: ultimate
+        comment: 双拐齐备施放灰姑娘绝技清场
+      - op: attack
+        repeat: 2
+        interval_sec: 0.12
 loop:
-  - op: skill
-    comment: 灰姑娘核心战技爆发
-  - op: ultimate
-    comment: 灰姑娘绝技倾泻
   - op: attack
-    repeat: 4
+    repeat: 3
     interval_sec: 0.13
-    comment: 轻击连段攒资源
+    comment: 灰姑娘轻击攒资源
   - op: heavy
-    comment: 重击收尾
+    comment: 重击补伤
+  - op: dodge
+    comment: 滑步调整站位
   - op: switch
     target: red_rose
-    comment: 切红蔷薇刷新暴伤与减防
-  - op: skill
-    comment: 红蔷薇战技
-  - op: ultimate
-    comment: 红蔷薇绝技补爆发
-  - op: switch
-    target: cynthia_ii
-    comment: 切馨西亚二世补增伤与聚怪
-  - op: heavy
-    comment: 蓄力补Buff
-  - op: skill
-    comment: 战技补Buff
+    comment: 切红蔷薇补普攻/回能
+  - op: attack
+    repeat: 2
+    interval_sec: 0.13
   - op: switch
     target: cinderella
-    comment: 切回灰姑娘循环输出
+    comment: 切回灰姑娘等待下一轮爆发
 reactive_rules:
-  - name: 高速化解
+  - name: 高速化解反打
     trigger: parry_flash
+    priority: 120
     cooldown_sec: 1.5
     actions:
       - op: parry
@@ -71,7 +164,23 @@ reactive_rules:
         interval_sec: 0.12
   - name: 处决收割
     trigger: execution_prompt
+    priority: 115
     cooldown_sec: 2.5
     actions:
       - op: execute
-        comment: 施放处决
+        comment: 施放处决终结技
+  - name: 低血量紧急护盾
+    trigger: low_hp
+    priority: 110
+    cooldown_sec: 8.5
+    actions:
+      - op: switch
+        target: sustain_generic
+        comment: 血量告急切生存位护盾救急
+      - op: skill
+      - op: ultimate
+      - op: set_state
+        state_name: shield_up
+        ttl_sec: 12.0
+      - op: switch
+        target: cinderella

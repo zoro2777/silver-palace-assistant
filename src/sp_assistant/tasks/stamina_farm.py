@@ -82,14 +82,23 @@ class StaminaFarmTask(Operation):
                 self.ctx.click_area("stamina_domains", domain.category_tab_area, wait_sec=0.8)
             if not self.ctx.dry_run and domain and domain.screen_tab_text:
                 list_area = self.ctx.screen_registry.get_area("stamina_domains", "副本卡片列表区")
-                hit = self.ctx.vision.find_text(
-                    self.ctx.controller.capture(), list_area.rect, domain.screen_tab_text, lcs_threshold=0.6
+                hit = self._find_domain_with_scroll(
+                    domain.screen_tab_text, list_area.rect, scroll_axis=domain.scroll_axis
                 )
-                if hit.found and hit.rect:
-                    # The matching "前往" button sits ~135px directly below the domain title card
-                    go_pt = Point(hit.rect.center.x + 20, min(1000, hit.rect.y2 + 115))
+                if hit is not None and hit.rect:
+                    # Horizontal gear cards have their "前往" button at y~838; grid cards sit ~115px below title
+                    if domain.scroll_axis == "horizontal":
+                        go_pt = Point(min(1650, hit.rect.x1 + 95), 838)
+                    else:
+                        go_pt = Point(hit.rect.center.x + 20, min(1000, hit.rect.y2 + 115))
                     self.ctx.controller.click(go_pt)
                     self.ctx.sleep(1.5)
+                else:
+                    self.ctx.log(f"[体力] 未在当前分类找到副本「{domain.screen_tab_text}」，跳过本目标")
+                    return NodeResult.ok(
+                        "next_target" if self._plan_idx < len(self.plan) else "all_done",
+                        completed_runs=self._completed_runs,
+                    )
             else:
                 self.ctx.click_area("stamina_domains", "培养目标首个前往按钮", wait_sec=1.0)
 
@@ -128,6 +137,23 @@ class StaminaFarmTask(Operation):
             self.ctx.goto_screen("stamina_domains")
             return NodeResult.ok("next_target", completed_runs=self._completed_runs)
         return NodeResult.ok("all_done", completed_runs=self._completed_runs)
+
+    def _find_domain_with_scroll(self, target_text: str, list_rect, scroll_axis: str = "none"):
+        """Locate a domain title inside 历练, scrolling vertically or horizontally if needed."""
+        max_scrolls = 0 if scroll_axis == "none" else (5 if scroll_axis == "horizontal" else 3)
+        for attempt in range(max_scrolls + 1):
+            hit = self.ctx.vision.find_text(
+                self.ctx.controller.capture(), list_rect, target_text, lcs_threshold=0.6
+            )
+            if hit.found:
+                return hit
+            if attempt < max_scrolls:
+                ticks = 10 if scroll_axis == "horizontal" else 4
+                for _ in range(ticks):
+                    self.ctx.controller.mouse_wheel(-360, pt=Point(1100, 560))
+                    self.ctx.sleep(0.05)
+                self.ctx.sleep(0.45)
+        return None
 
     @node_from("执行单个目标刷本", status="all_done")
     @operation_node("返回主菜单")

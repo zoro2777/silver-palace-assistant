@@ -13,6 +13,7 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     ScrollArea,
+    StrongBodyLabel,
     SubtitleLabel,
     TableWidget,
     TitleLabel,
@@ -39,6 +40,18 @@ class ProbePage(ScrollArea):
 
         layout.addWidget(TitleLabel("Phase 0 实机环境探针与 1080p 画面建档"))
         layout.addWidget(BodyLabel("用于确认《白银之城》窗口句柄、1920×1080 客户区尺寸、管理员权限、截屏画面是否正常，以及各界面坐标校准进度"))
+
+        privacy_card = CardWidget()
+        privacy_card.setStyleSheet(
+            "CardWidget { border: 1px solid rgba(0, 159, 170, 0.45); "
+            "background-color: rgba(0, 159, 170, 0.08); border-radius: 8px; }"
+        )
+        privacy_layout = QHBoxLayout(privacy_card)
+        privacy_layout.setContentsMargins(16, 10, 16, 10)
+        self.privacy_badge = StrongBodyLabel("🔒 隐私保护已开启：所有截屏均自动涂黑左下角 UID 区域")
+        privacy_layout.addWidget(self.privacy_badge)
+        privacy_layout.addStretch(1)
+        layout.addWidget(privacy_card)
 
         btn_row = QHBoxLayout()
         btn_real = PrimaryPushButton("运行实机探针（检测游戏窗口与截屏）")

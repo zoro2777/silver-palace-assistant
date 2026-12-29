@@ -1,6 +1,8 @@
 character_id: sustain_generic
 name: 生存位（汀思黎/法索/菲斯）
 role: sustain
+combat_class: 护卫
+faction: 白银城邦
 reactor_element: shield
 rarity: 4
 normal_attack:
@@ -29,7 +31,10 @@ execution:
   key: f
   cooldown_sec: 2.0
 growth_domains:
+  - skill_guard_domain
   - exp_domain
 favorite_gifts:
-  - victorian_tea_set
-community_notes: 通用生存位模板，护盾或治疗就绪时切出施放 E/Q 后立即下场。
+  - mini_training_kit
+  - rare_tropical_fruit
+  - mechanical_cat_plush
+community_notes: 通用护卫生存位模板，护盾状态 shield_up 消失或低血量告警时切出施放 E/Q 后立即下场。

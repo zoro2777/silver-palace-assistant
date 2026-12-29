@@ -1,0 +1,44 @@
+character_id: kulaidi
+name: 库拉蒂
+role: sustain
+combat_class: 护卫
+faction: 潮汐骑士团
+reactor_element: condense
+rarity: 5
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 骑士团战戟连击
+heavy_attack:
+  key: lmb
+  hold_sec: 0.42
+  description: 盾击压制与失衡积累
+skill:
+  key: e
+  cooldown_sec: 10.0
+  hold_sec: 0.08
+  description: 潮汐护盾与霸体减伤，保障主C站场安全输出
+ultimate:
+  key: q
+  cooldown_sec: 18.0
+  hold_sec: 0.08
+  description: 潮汐骑士团庇护领域，危急时全队减伤抬血
+dodge:
+  key: shift
+  cooldown_sec: 0.65
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 0.9
+  description: 护卫格挡反击，容错率高
+execution:
+  key: f
+  cooldown_sec: 2.0
+growth_domains:
+  - ascension_condense_domain
+  - skill_guard_domain
+  - exp_domain
+favorite_gifts:
+  - mini_training_kit
+  - rare_tropical_fruit
+  - mechanical_cat_plush
+community_notes: 潮汐骑士团护卫，提供高额护盾、抗打断与紧急庇护，是厄什栗·灰姑娘稳健爆发队的最佳生存搭档。
