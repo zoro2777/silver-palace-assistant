@@ -7,6 +7,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 PROJECT_ROOT = Path(SPECPATH).resolve().parent
 SRC_DIR = PROJECT_ROOT / "src"
+ICON_PATH = PROJECT_ROOT / "assets" / "icons" / "silver_palace_assistant.ico"
 
 datas = [
     (str(PROJECT_ROOT / "assets"), "assets"),
@@ -44,6 +45,8 @@ hiddenimports = [
     "win32con",
     "win32gui",
     "sp_assistant.gui.app",
+    "sp_assistant.gui.overlay",
+    "sp_assistant.gui.hotkeys",
 ]
 
 excludes = [
@@ -70,6 +73,21 @@ a = Analysis(
     optimize=0,
 )
 
+# CRITICAL Windows fix: never bundle conda/system ICU or UCRT shims into _internal.
+# Qt6Core.dll links against Windows 10/11 System32 icuuc.dll (unversioned symbols);
+# bundling an old icuuc.dll (e.g. miniconda ICU 58) causes WinError 127 on QtWidgets import.
+_BLOCKED_DLL_PREFIXES = (
+    "icuuc",
+    "icudt",
+    "icuin",
+    "api-ms-win-",
+    "ucrtbase.dll",
+)
+a.binaries = [
+    b for b in a.binaries
+    if not Path(b[0]).name.lower().startswith(_BLOCKED_DLL_PREFIXES)
+]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(
@@ -89,6 +107,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     uac_admin=True,
+    icon=str(ICON_PATH) if ICON_PATH.exists() else None,
 )
 
 coll = COLLECT(

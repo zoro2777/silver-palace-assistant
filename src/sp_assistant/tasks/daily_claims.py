@@ -61,10 +61,12 @@ class DailyClaimsTask(Operation):
             self.ctx.click_area("battle_pass", "切换纪事任务页快捷键", wait_sec=0.9)
             for tab in ("当日纪事页签", "本周纪事页签", "本期纪事页签"):
                 self.ctx.click_area("battle_pass", tab, wait_sec=0.4)
-                self.ctx.click_area("battle_pass", "一键收取按钮", wait_sec=0.55)
+                self.ctx.click_area("battle_pass", "一键收取按钮", wait_sec=0.6)
+                self.ctx.click_area("battle_pass", "空白处关闭弹窗", wait_sec=0.35)
             self.ctx.log("[日常领取] 侦探行令：按 Q 切回「行录」奖励页一键收取等级奖励")
             self.ctx.click_area("battle_pass", "切换行录奖励页快捷键", wait_sec=0.9)
-            self.ctx.click_area("battle_pass", "一键收取按钮", wait_sec=0.55)
+            self.ctx.click_area("battle_pass", "一键收取按钮", wait_sec=0.65)
+            self.ctx.click_area("battle_pass", "空白处关闭弹窗", wait_sec=0.4)
             self._claimed.append("battle_pass")
         return NodeResult.ok()
 

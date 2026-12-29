@@ -33,7 +33,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command")
 
-    sub.add_parser("gui", help="启动 PySide6 Fluent 桌面图形界面")
+    p_gui = sub.add_parser("gui", help="启动 PySide6 Fluent 桌面图形界面")
+    p_gui.add_argument("--dry-run", action="store_true", help="以离线演练模式打开桌面界面")
+
+    sub.add_parser("startOneDragon", help="BetterGI 风格快捷命令：直接执行一条龙日常")
+    sub.add_parser("start", help="BetterGI 风格快捷命令：打开桌面图形界面")
 
     p_probe = sub.add_parser("probe", help="运行 Phase 0 实机环境探针（窗口/1080p/权限/截屏）")
     p_probe.add_argument("--dry-run", action="store_true", help="使用离线模拟窗口运行探针")
@@ -69,10 +73,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command is None or args.command == "gui":
+    if args.command is None or args.command in ("gui", "start"):
         from sp_assistant.gui.app import launch_gui
 
-        return launch_gui(instance_id=args.instance)
+        gui_dry_run = bool(getattr(args, "dry_run", False))
+        return launch_gui(instance_id=args.instance, dry_run=gui_dry_run)
+
+    if args.command == "startOneDragon":
+        ctx = SPContext(
+            instance_id=args.instance,
+            dry_run=False,
+            log_callback=lambda line: print(line),
+        )
+        summary = run_one_dragon(ctx)
+        return 0 if summary.status.value == "success" else 1
 
     if args.command == "probe":
         ctx = SPContext(instance_id=args.instance, dry_run=args.dry_run)

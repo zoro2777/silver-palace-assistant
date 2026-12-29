@@ -21,6 +21,7 @@ from qfluentwidgets import (
 )
 
 from sp_assistant.core.context import SPContext
+from sp_assistant.gui.overlay import OverlayHUD
 from sp_assistant.gui.worker import TaskRunnerThread
 from sp_assistant.tasks.one_dragon import TASK_LABELS
 
@@ -34,6 +35,7 @@ class DashboardPage(ScrollArea):
         self._countdown_timer: QTimer | None = None
         self._countdown_remaining = 0
         self._loading_ui = True
+        self._overlay = OverlayHUD()
 
         self.setObjectName("dashboard_page")
         self.setWidgetResizable(True)
@@ -45,10 +47,24 @@ class DashboardPage(ScrollArea):
         layout.setContentsMargins(24, 20, 24, 24)
         layout.setSpacing(16)
 
+        header_row = QHBoxLayout()
+        title_col = QVBoxLayout()
+        title_col.setSpacing(4)
         title = TitleLabel("白银之城 · 一条龙控制台")
-        subtitle = BodyLabel("1080p 基准视觉自动化 · 支持房产收租、智能体力刷本（单/双倍）、希尔伯特旅馆、红点领取与自动送礼购礼")
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
+        subtitle = BodyLabel(
+            "BetterGI 风格一键清日常 · 全局热键 F9 启动/停止、F10 暂停/继续 · 1080p 基准自动缩放"
+        )
+        title_col.addWidget(title)
+        title_col.addWidget(subtitle)
+        header_row.addLayout(title_col, stretch=1)
+
+        self.game_badge = BodyLabel("⚪ 检测游戏窗口中...")
+        self.game_badge.setStyleSheet(
+            "padding: 6px 12px; border-radius: 8px; "
+            "background-color: rgba(128, 128, 128, 36); font-weight: 600;"
+        )
+        header_row.addWidget(self.game_badge)
+        layout.addLayout(header_row)
 
         # Control bar card
         ctrl_card = CardWidget()
@@ -56,9 +72,9 @@ class DashboardPage(ScrollArea):
         ctrl_layout.setContentsMargins(16, 14, 16, 14)
         ctrl_layout.setSpacing(12)
 
-        self.btn_start = PrimaryPushButton("启动一条龙")
-        self.btn_pause = PushButton("暂停")
-        self.btn_stop = PushButton("紧急停止")
+        self.btn_start = PrimaryPushButton("▶ 启动一条龙 (F9)")
+        self.btn_pause = PushButton("暂停 (F10)")
+        self.btn_stop = PushButton("紧急停止 (F9)")
         self.btn_cancel_countdown = PushButton("取消自动启动")
         self.btn_pause.setEnabled(False)
         self.btn_stop.setEnabled(False)
@@ -84,7 +100,7 @@ class DashboardPage(ScrollArea):
         auto_layout = QVBoxLayout(auto_card)
         auto_layout.setContentsMargins(16, 14, 16, 14)
         auto_layout.setSpacing(10)
-        auto_layout.addWidget(SubtitleLabel("一条龙自动化设置（打开即清日常）"))
+        auto_layout.addWidget(SubtitleLabel("一条龙自动化设置（打开即清日常 · BetterGI 风格）"))
 
         toggle_row = QHBoxLayout()
         delay_sec = self.ctx.profile.one_dragon.auto_start_delay_sec
@@ -92,9 +108,13 @@ class DashboardPage(ScrollArea):
         self.cb_auto_start.setChecked(self.ctx.profile.one_dragon.auto_start_on_launch)
         self.cb_auto_launch = CheckBox("游戏未启动时自动拉起")
         self.cb_auto_launch.setChecked(self.ctx.profile.one_dragon.auto_launch_game)
+        self.cb_overlay_hud = CheckBox("运行时显示游戏内悬浮状态栏（点击穿透）")
+        self.cb_overlay_hud.setChecked(self.ctx.profile.one_dragon.show_overlay_hud)
         toggle_row.addWidget(self.cb_auto_start)
-        toggle_row.addSpacing(16)
+        toggle_row.addSpacing(12)
         toggle_row.addWidget(self.cb_auto_launch)
+        toggle_row.addSpacing(12)
+        toggle_row.addWidget(self.cb_overlay_hud)
         toggle_row.addStretch(1)
         auto_layout.addLayout(toggle_row)
 
@@ -187,11 +207,63 @@ class DashboardPage(ScrollArea):
         self.btn_cancel_countdown.clicked.connect(lambda: self.cancel_auto_countdown(silent=False))
         self.cb_auto_start.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
         self.cb_auto_launch.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
+        self.cb_overlay_hud.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
         self.after_finish_combo.currentIndexChanged.connect(lambda _i: self._save_automation_settings(silent=True))
         self.exe_path_input.editingFinished.connect(lambda: self._save_automation_settings(silent=True))
         self.btn_browse_exe.clicked.connect(self._browse_game_exe)
         self.btn_save_auto.clicked.connect(lambda: self._save_automation_settings(silent=False))
         self._loading_ui = False
+
+        # Live game window detection badge (BetterGI-style)
+        self._game_poll_timer = QTimer(self)
+        self._game_poll_timer.setInterval(2500)
+        self._game_poll_timer.timeout.connect(self._refresh_game_badge)
+        if self.ctx.dry_run:
+            self.game_badge.setText("🧪 离线演练模式 (Dry-Run)")
+        else:
+            self._refresh_game_badge()
+            self._game_poll_timer.start()
+
+    def _refresh_game_badge(self) -> None:
+        if self.ctx.dry_run:
+            return
+        try:
+            win = self.ctx.controller.get_window_info()
+        except Exception:
+            win = None
+        if win is not None:
+            self.game_badge.setText(f"🟢 已连接《白银之城》 ({win.client_width}×{win.client_height})")
+            self.game_badge.setStyleSheet(
+                "padding: 6px 12px; border-radius: 8px; "
+                "background-color: rgba(34, 150, 82, 48); color: #1A7F44; font-weight: 600;"
+            )
+            if self._overlay.isVisible():
+                self._overlay.dock_to_game_window(win.client_left, win.client_top, win.client_width)
+        else:
+            self.game_badge.setText("⚪ 未检测到游戏窗口 — 打开游戏后按 F9 启动")
+            self.game_badge.setStyleSheet(
+                "padding: 6px 12px; border-radius: 8px; "
+                "background-color: rgba(128, 128, 128, 36); font-weight: 600;"
+            )
+
+    def handle_global_toggle_run(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self._append_log("[热键 F9] 收到全局急停信号，正在安全终止任务...")
+            self._stop_worker()
+        else:
+            self._start_target("one_dragon")
+
+    def handle_global_toggle_pause(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self._toggle_pause()
+
+    def cleanup(self) -> None:
+        self._game_poll_timer.stop()
+        self.cancel_auto_countdown(silent=True)
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.request_stop()
+        self._overlay.hide()
+        self._overlay.close()
 
     def _browse_game_exe(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -210,6 +282,7 @@ class DashboardPage(ScrollArea):
         od = self.ctx.profile.one_dragon
         od.auto_start_on_launch = self.cb_auto_start.isChecked()
         od.auto_launch_game = self.cb_auto_launch.isChecked()
+        od.show_overlay_hud = self.cb_overlay_hud.isChecked()
         after_val = self.after_finish_combo.currentData()
         if after_val in ("none", "close_game", "notify_only"):
             od.after_finish = after_val
@@ -265,6 +338,21 @@ class DashboardPage(ScrollArea):
             p.daily_claims.enabled = checked
         self.ctx.save_profile()
 
+    def _show_overlay_if_enabled(self, target: str) -> None:
+        if self.dry_run_switch.isChecked() or not self.cb_overlay_hud.isChecked():
+            return
+        self._overlay.reset_logs(f"启动任务：{target}")
+        self._overlay.set_status("▶ 运行中", "running")
+        try:
+            win = self.ctx.controller.get_window_info()
+            if win is not None:
+                self._overlay.dock_to_game_window(win.client_left, win.client_top, win.client_width)
+            else:
+                self._overlay.move(40, 40)
+        except Exception:
+            self._overlay.move(40, 40)
+        self._overlay.show()
+
     def _start_target(self, target: str) -> None:
         self.cancel_auto_countdown(silent=True)
         if self._worker is not None and self._worker.isRunning():
@@ -272,12 +360,13 @@ class DashboardPage(ScrollArea):
             return
         self.ctx.save_profile()
         self._paused = False
-        self.btn_pause.setText("暂停")
+        self.btn_pause.setText("暂停 (F10)")
         self.btn_start.setEnabled(False)
         self.btn_pause.setEnabled(True)
         self.btn_stop.setEnabled(True)
         mode_txt = "演练" if self.dry_run_switch.isChecked() else "实机"
         self.status_label.setText(f"状态：运行中（{mode_txt} · {target}）")
+        self._show_overlay_if_enabled(target)
 
         self._worker = TaskRunnerThread(
             instance_id=self.ctx.config_manager.instance_id,
@@ -294,22 +383,29 @@ class DashboardPage(ScrollArea):
             return
         self._paused = not self._paused
         self._worker.set_paused(self._paused)
-        self.btn_pause.setText("继续" if self._paused else "暂停")
+        self.btn_pause.setText("继续 (F10)" if self._paused else "暂停 (F10)")
         self.status_label.setText("状态：已暂停" if self._paused else "状态：运行中")
+        if self._overlay.isVisible():
+            self._overlay.set_status("⏸ 已暂停" if self._paused else "▶ 运行中", "paused" if self._paused else "running")
 
     def _stop_worker(self) -> None:
         self.cancel_auto_countdown(silent=False)
         if self._worker is not None:
             self._worker.request_stop()
             self.status_label.setText("状态：正在停止...")
+            if self._overlay.isVisible():
+                self._overlay.set_status("⏹ 停止中", "error")
 
     def _append_log(self, line: str) -> None:
         self.log_box.appendPlainText(line)
+        if self._overlay.isVisible():
+            self._overlay.push_log(line)
 
     def _on_finished(self, status: str, summary: str) -> None:
         self.btn_start.setEnabled(True)
         self.btn_pause.setEnabled(False)
         self.btn_stop.setEnabled(False)
+        self._overlay.hide()
         self.status_label.setText(f"状态：{status}")
         if status == "success":
             InfoBar.success("运行完成", summary, parent=self)

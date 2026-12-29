@@ -159,6 +159,7 @@ class OneDragonSettings(BaseModel):
     auto_start_on_launch: bool = False
     auto_start_delay_sec: int = 5
     auto_launch_game: bool = False
+    show_overlay_hud: bool = True
     after_finish: Literal["none", "close_game", "notify_only"] = "notify_only"
 
 

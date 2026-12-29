@@ -30,18 +30,18 @@ area_list:
     calibrated: true
   - area_name: 战斗胜利结算标题
     id_mark: false
-    pc_rect: [720, 120, 1200, 240]
-    text: 挑战成功
-    calibrated: false
+    pc_rect: [860, 210, 1060, 275]
+    text: 历练成功
+    calibrated: true
   - area_name: 领奖交互提示
     id_mark: false
-    pc_rect: [1040, 500, 1300, 620]
-    text: 领取
+    pc_rect: [950, 420, 1380, 640]
+    text: 领取奖励
     key_shortcut: f
-    calibrated: false
+    calibrated: true
   - area_name: 返回副本结算
     id_mark: false
-    pc_rect: [580, 910, 880, 995]
-    text: 返回
-    goto_list: [stamina_domains, hilbert_hotel]
-    calibrated: false
+    pc_rect: [615, 965, 800, 1025]
+    text: 退出历练
+    goto_list: [world]
+    calibrated: true

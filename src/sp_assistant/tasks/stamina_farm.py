@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import re
+import time
+
 from sp_assistant.combat.engine import AutoBattleOperator
 from sp_assistant.combat.loader import CombatAssetRepository
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.operation import NodeResult, Operation, node_from, operation_node
 from sp_assistant.core.resolution import Point
+from sp_assistant.core.vision import mask_uid_region
 from sp_assistant.game.catalog import GameCatalog
 from sp_assistant.game.planner import PlannedDomainRun, build_stamina_plan
 
@@ -125,37 +129,87 @@ class StaminaFarmTask(Operation):
                 )
             else:
                 last_check = [0.0]
+                misses = [0]
 
-                def _is_victory(lc: list[float] = last_check) -> bool:
-                    import time as _t
-
-                    now = _t.perf_counter()
-                    if now - lc[0] < 4.5:
+                def _is_victory(lc: list[float] = last_check, ms: list[int] = misses) -> bool:
+                    now = time.perf_counter()
+                    if now - lc[0] < 3.5:
                         return False
                     lc[0] = now
-                    self.ctx.controller.key_press("w", hold_sec=0.3)
+                    self.ctx.controller.key_press("w", hold_sec=0.25)
+                    safe_frame = mask_uid_region(self.ctx.controller.capture())
                     obj_area = self.ctx.screen_registry.get_area("battle", "战斗目标进度区")
-                    hits = self.ctx.vision.ocr_rect(self.ctx.controller.capture(), obj_area.rect)
-                    obj_txt = " ".join(t for t, _, _ in hits)
-                    return "击败所有" not in obj_txt
+                    timer_area = self.ctx.screen_registry.get_area("battle", "战斗倒计时区")
+                    obj_txt = " ".join(
+                        t for t, _, _ in self.ctx.vision.ocr_rect(safe_frame, obj_area.rect)
+                    )
+                    timer_txt = " ".join(
+                        t for t, _, _ in self.ctx.vision.ocr_rect(safe_frame, timer_area.rect)
+                    )
+                    in_combat = ("击败所有" in obj_txt) or bool(re.search(r"\d{2}:\d{2}", timer_txt))
+                    if in_combat:
+                        ms[0] = 0
+                        return False
+                    ms[0] += 1
+                    return ms[0] >= 2
 
-                battle_op.run_live(max_seconds=140.0, is_victory_fn=_is_victory)
+                battle_op.run_live(max_seconds=150.0, is_victory_fn=_is_victory)
+                self.ctx.sleep(1.5)
+                self._approach_and_open_reward_beacon()
 
-            self.ctx.click_area("battle", "领奖交互提示", wait_sec=0.5)
+            if self.ctx.dry_run:
+                self.ctx.click_area("battle", "领奖交互提示", wait_sec=0.5)
+
             self.ctx.log(f"[体力] 自动领取奖励：{mult_label}")
-            self.ctx.click_area("stamina_domains", claim_area, wait_sec=0.6)
+            self.ctx.click_area("stamina_domains", claim_area, wait_sec=0.5)
+            self.ctx.click_area("stamina_domains", "确认领取奖励按钮", wait_sec=2.0)
             self._completed_runs += 1
 
             if run_no < item.runs:
-                self.ctx.click_area("stamina_domains", "再次挑战按钮", wait_sec=0.8)
+                self.ctx.click_area("stamina_domains", "再次挑战按钮", wait_sec=3.0)
             else:
-                self.ctx.click_area("stamina_domains", "退出副本按钮", wait_sec=0.8)
+                self.ctx.click_area("stamina_domains", "退出副本按钮", wait_sec=2.5)
                 self.ctx.current_screen = "world"
 
         if self._plan_idx < len(self.plan):
             self.ctx.goto_screen("stamina_domains")
             return NodeResult.ok("next_target", completed_runs=self._completed_runs)
         return NodeResult.ok("all_done", completed_runs=self._completed_runs)
+
+    def _approach_and_open_reward_beacon(self) -> bool:
+        """Visually steer toward the post-battle scales reward beacon and press F."""
+        prompt_area = self.ctx.screen_registry.get_area("battle", "领奖交互提示")
+        for step in range(14):
+            if self.ctx.should_stop():
+                return False
+            frame = self.ctx.controller.capture()
+            safe = mask_uid_region(frame)
+            hits = self.ctx.vision.ocr_rect(safe, prompt_area.rect)
+            prompt_txt = " ".join(t for t, _, _ in hits)
+            if any(k in prompt_txt for k in ("领取", "奖励", "开启", "交互", "互动")):
+                self.ctx.log("[体力] 已到达领奖信标，按 F 打开单/双倍领奖面板")
+                self.ctx.controller.key_press("f", hold_sec=0.08)
+                self.ctx.sleep(1.5)
+                return True
+
+            # Use calibrated scales icon template to steer horizontally toward beacon
+            beacon = self.ctx.vision.match_template(
+                safe, "reward_beacon_scales.png", threshold=0.55
+            )
+            if beacon.found and beacon.center is not None:
+                dx = beacon.center.x - 960
+                if dx < -110:
+                    self.ctx.controller.key_press("a", hold_sec=0.32)
+                elif dx > 110:
+                    self.ctx.controller.key_press("d", hold_sec=0.32)
+            elif step < 3:
+                self.ctx.controller.key_press("a", hold_sec=0.3)
+            self.ctx.controller.key_press("w", hold_sec=0.45)
+            self.ctx.sleep(0.25)
+
+        self.ctx.controller.key_press("f", hold_sec=0.08)
+        self.ctx.sleep(1.5)
+        return False
 
     def _find_domain_with_scroll(self, target_text: str, list_rect, scroll_axis: str = "none"):
         """Locate a domain title inside 历练, scrolling vertically or horizontally if needed."""

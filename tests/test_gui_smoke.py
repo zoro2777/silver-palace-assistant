@@ -95,6 +95,7 @@ def test_dashboard_auto_start_persistence_and_dry_run_safety():
         dp = win1.dashboard_page
         dp.cb_auto_start.setChecked(True)
         dp.cb_auto_launch.setChecked(True)
+        dp.cb_overlay_hud.setChecked(False)
         dp.exe_path_input.setText(r"C:\Games\SilverPalace\SilverPalaceClient-Win64-Shipping.exe")
         dp.after_finish_combo.setCurrentIndex(1)  # close_game
         dp._save_automation_settings(silent=True)
@@ -108,6 +109,7 @@ def test_dashboard_auto_start_persistence_and_dry_run_safety():
         dp2 = win2.dashboard_page
         assert dp2.cb_auto_start.isChecked() is True
         assert dp2.cb_auto_launch.isChecked() is True
+        assert dp2.cb_overlay_hud.isChecked() is False
         assert dp2.exe_path_input.text() == r"C:\Games\SilverPalace\SilverPalaceClient-Win64-Shipping.exe"
         assert dp2.after_finish_combo.currentData() == "close_game"
         assert dp2._countdown_timer is None

@@ -40,6 +40,21 @@ area_list:
     text: 互动
     key_shortcut: f
     calibrated: true
+  - area_name: 事务所对话选项
+    id_mark: false
+    pc_rect: [1045, 580, 1125, 625]
+    text: 对话
+    calibrated: true
+  - area_name: 对话赠送礼物选项
+    id_mark: false
+    pc_rect: [1395, 535, 1580, 590]
+    text: 赠送礼物
+    calibrated: true
+  - area_name: 对话离开选项
+    id_mark: false
+    pc_rect: [1395, 685, 1580, 740]
+    text: 离开
+    calibrated: true
   - area_name: 返回事务所赠礼取消按钮
     id_mark: false
     pc_rect: [705, 610, 870, 672]
@@ -47,19 +62,19 @@ area_list:
     calibrated: true
   - area_name: 礼物选择区域
     id_mark: false
-    pc_rect: [1180, 260, 1840, 820]
+    pc_rect: [65, 855, 155, 932]
     text: ""
-    calibrated: false
+    calibrated: true
   - area_name: 礼物库存数字区域
     id_mark: false
-    pc_rect: [1480, 825, 1660, 880]
+    pc_rect: [60, 850, 520, 940]
     text: ""
-    calibrated: false
+    calibrated: true
   - area_name: 赠送按钮
     id_mark: false
-    pc_rect: [1520, 910, 1840, 1000]
+    pc_rect: [1645, 965, 1885, 1025]
     text: 赠送
-    calibrated: false
+    calibrated: true
   - area_name: 返回主菜单
     id_mark: false
     pc_rect: [1818, 36, 1874, 86]

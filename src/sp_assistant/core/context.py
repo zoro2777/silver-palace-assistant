@@ -157,6 +157,18 @@ class SPContext:
             wait_s = self.SCREEN_LOAD_WAIT_SEC.get(step.to_screen, 1.4)
             self.sleep(wait_s)
             self.current_screen = step.to_screen
+
+        # In live mode, verify arrival on target_screen (e.g., if a reward modal swallowed ESC)
+        if not self.dry_run and target_screen == "main_menu" and not self.should_stop():
+            for _ in range(2):
+                frame = self.controller.capture()
+                detected, _ = self.screen_registry.detect_screen(frame, self.vision)
+                if detected == "main_menu":
+                    break
+                self.log(f"[路由] 当前仍在 {detected or '弹窗'}，补按 ESC 返回主菜单")
+                self.controller.key_press("esc")
+                self.sleep(1.2)
+            self.current_screen = "main_menu"
         return route
 
     def click_area(self, screen_key: str, area_name: str, wait_sec: float = 0.35) -> None:
