@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtCore import QThread, QTimer, Signal
+from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CardWidget,
@@ -11,6 +11,7 @@ from qfluentwidgets import (
     ComboBox,
     InfoBar,
     LineEdit,
+    MessageBox,
     PlainTextEdit,
     PrimaryPushButton,
     PushButton,
@@ -20,10 +21,49 @@ from qfluentwidgets import (
     TitleLabel,
 )
 
+from sp_assistant import __version__
 from sp_assistant.core.context import SPContext
+from sp_assistant.core.paths import is_frozen
+from sp_assistant.core.updater import (
+    ReleaseInfo,
+    check_latest_release,
+    download_and_stage_update,
+    is_newer_version,
+    launch_self_updater_and_exit,
+)
 from sp_assistant.gui.overlay import OverlayHUD
 from sp_assistant.gui.worker import TaskRunnerThread
 from sp_assistant.tasks.one_dragon import TASK_LABELS
+
+
+class _UpdateCheckThread(QThread):
+    result_ready = Signal(object, str)  # (ReleaseInfo | None, error_msg)
+
+    def run(self) -> None:
+        try:
+            rel = check_latest_release()
+            self.result_ready.emit(rel, "")
+        except Exception as exc:
+            self.result_ready.emit(None, str(exc))
+
+
+class _UpdateDownloadThread(QThread):
+    progress = Signal(int, int)
+    finished_stage = Signal(str, str)  # (staged_dir_str, error_msg)
+
+    def __init__(self, release: ReleaseInfo, parent=None) -> None:
+        super().__init__(parent)
+        self.release = release
+
+    def run(self) -> None:
+        try:
+            staged = download_and_stage_update(
+                self.release,
+                progress_cb=lambda d, t: self.progress.emit(d, t),
+            )
+            self.finished_stage.emit(str(staged), "")
+        except Exception as exc:
+            self.finished_stage.emit("", str(exc))
 
 
 class DashboardPage(ScrollArea):
@@ -36,6 +76,9 @@ class DashboardPage(ScrollArea):
         self._countdown_remaining = 0
         self._loading_ui = True
         self._overlay = OverlayHUD()
+        self._update_check_thread: _UpdateCheckThread | None = None
+        self._update_dl_thread: _UpdateDownloadThread | None = None
+        self._manual_update_check = False
 
         self.setObjectName("dashboard_page")
         self.setWidgetResizable(True)
@@ -63,7 +106,9 @@ class DashboardPage(ScrollArea):
             "padding: 6px 12px; border-radius: 8px; "
             "background-color: rgba(128, 128, 128, 36); font-weight: 600;"
         )
+        self.btn_check_update = PushButton(f"检查更新 (v{__version__})")
         header_row.addWidget(self.game_badge)
+        header_row.addWidget(self.btn_check_update)
         layout.addLayout(header_row)
 
         # Control bar card
@@ -117,6 +162,17 @@ class DashboardPage(ScrollArea):
         toggle_row.addWidget(self.cb_overlay_hud)
         toggle_row.addStretch(1)
         auto_layout.addLayout(toggle_row)
+
+        toggle_row2 = QHBoxLayout()
+        self.cb_smart_daily = CheckBox("智能每日活跃规划（读取城中漫游列表，算最少任务领满 100/100 奖励）")
+        self.cb_smart_daily.setChecked(self.ctx.profile.one_dragon.smart_daily_planner)
+        self.cb_auto_update = CheckBox("启动时自动检查 GitHub Release 新版本")
+        self.cb_auto_update.setChecked(self.ctx.profile.one_dragon.auto_check_updates)
+        toggle_row2.addWidget(self.cb_smart_daily)
+        toggle_row2.addSpacing(12)
+        toggle_row2.addWidget(self.cb_auto_update)
+        toggle_row2.addStretch(1)
+        auto_layout.addLayout(toggle_row2)
 
         exe_row = QHBoxLayout()
         exe_row.addWidget(BodyLabel("游戏客户端路径："))
@@ -208,10 +264,13 @@ class DashboardPage(ScrollArea):
         self.cb_auto_start.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
         self.cb_auto_launch.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
         self.cb_overlay_hud.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
+        self.cb_smart_daily.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
+        self.cb_auto_update.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
         self.after_finish_combo.currentIndexChanged.connect(lambda _i: self._save_automation_settings(silent=True))
         self.exe_path_input.editingFinished.connect(lambda: self._save_automation_settings(silent=True))
         self.btn_browse_exe.clicked.connect(self._browse_game_exe)
         self.btn_save_auto.clicked.connect(lambda: self._save_automation_settings(silent=False))
+        self.btn_check_update.clicked.connect(lambda: self._check_for_updates(manual=True))
         self._loading_ui = False
 
         # Live game window detection badge (BetterGI-style)
@@ -223,6 +282,8 @@ class DashboardPage(ScrollArea):
         else:
             self._refresh_game_badge()
             self._game_poll_timer.start()
+            if self.ctx.profile.one_dragon.auto_check_updates:
+                QTimer.singleShot(1800, lambda: self._check_for_updates(manual=False))
 
     def _refresh_game_badge(self) -> None:
         if self.ctx.dry_run:
@@ -283,6 +344,8 @@ class DashboardPage(ScrollArea):
         od.auto_start_on_launch = self.cb_auto_start.isChecked()
         od.auto_launch_game = self.cb_auto_launch.isChecked()
         od.show_overlay_hud = self.cb_overlay_hud.isChecked()
+        od.smart_daily_planner = self.cb_smart_daily.isChecked()
+        od.auto_check_updates = self.cb_auto_update.isChecked()
         after_val = self.after_finish_combo.currentData()
         if after_val in ("none", "close_game", "notify_only"):
             od.after_finish = after_val
@@ -413,3 +476,77 @@ class DashboardPage(ScrollArea):
             InfoBar.warning("已停止", summary, parent=self)
         else:
             InfoBar.error("运行异常", summary, parent=self)
+
+    def _check_for_updates(self, manual: bool = True) -> None:
+        if self._update_check_thread is not None and self._update_check_thread.isRunning():
+            return
+        self._manual_update_check = manual
+        if manual:
+            self.btn_check_update.setEnabled(False)
+            self.btn_check_update.setText("检查更新中...")
+        self._update_check_thread = _UpdateCheckThread(self)
+        self._update_check_thread.result_ready.connect(self._on_update_checked)
+        self._update_check_thread.start()
+
+    def _on_update_checked(self, release: object, err: str) -> None:
+        self.btn_check_update.setEnabled(True)
+        self.btn_check_update.setText(f"检查更新 (v{__version__})")
+        if err:
+            if self._manual_update_check:
+                InfoBar.warning("检查更新失败", f"无法连接 GitHub Releases：{err}", parent=self)
+            return
+        if not isinstance(release, ReleaseInfo):
+            if self._manual_update_check:
+                InfoBar.info("暂无发布版本", "GitHub 仓库尚未发布公开 Release", parent=self)
+            return
+        if not is_newer_version(release.version, __version__):
+            if self._manual_update_check:
+                InfoBar.success("已是最新版本", f"当前已是最新版 v{__version__}", parent=self)
+            return
+
+        notes = (release.body or "包含日常自动化优化与问题修复。").strip()
+        if len(notes) > 420:
+            notes = notes[:420] + "..."
+        box = MessageBox(
+            f"发现新版本 {release.tag_name}",
+            f"当前版本：v{__version__} → 最新版本：{release.tag_name}\n\n{notes}\n\n"
+            f"点击「确认」将自动下载并替换程序（保留你的 config 配置与日志）后重启。",
+            self.window(),
+        )
+        if box.exec():
+            self._start_update_download(release)
+
+    def _start_update_download(self, release: ReleaseInfo) -> None:
+        if not is_frozen():
+            InfoBar.info(
+                "源码开发模式",
+                f"检测到新版本 {release.tag_name}，源码模式请使用 git pull 更新，或下载 Release 压缩包。",
+                parent=self,
+            )
+            return
+        self.btn_check_update.setEnabled(False)
+        self.btn_check_update.setText("下载更新中...")
+        self._append_log(f"[自动更新] 开始下载 {release.asset_name} ...")
+        self._update_dl_thread = _UpdateDownloadThread(release, self)
+        self._update_dl_thread.progress.connect(self._on_update_progress)
+        self._update_dl_thread.finished_stage.connect(self._on_update_staged)
+        self._update_dl_thread.start()
+
+    def _on_update_progress(self, done: int, total: int) -> None:
+        if total > 0:
+            pct = int(done * 100 / total)
+            self.btn_check_update.setText(f"下载中 {pct}%")
+
+    def _on_update_staged(self, staged_dir: str, err: str) -> None:
+        if err or not staged_dir:
+            self.btn_check_update.setEnabled(True)
+            self.btn_check_update.setText(f"检查更新 (v{__version__})")
+            InfoBar.error("自动更新失败", err or "解压失败", parent=self)
+            return
+        from pathlib import Path
+
+        self._append_log("[自动更新] 下载并解压完成，正在应用更新并自动重启...")
+        launch_self_updater_and_exit(Path(staged_dir))
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()

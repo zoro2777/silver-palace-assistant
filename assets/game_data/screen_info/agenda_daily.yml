@@ -31,14 +31,54 @@ area_list:
     text: 希尔伯特旅馆
     goto_list: [hilbert_hotel]
     calibrated: true
+  - area_name: 当前活跃度数字区
+    id_mark: false
+    pc_rect: [320, 770, 440, 865]
+    text: ""
+    calibrated: true
+  - area_name: 每日任务列表区
+    id_mark: false
+    pc_rect: [510, 290, 1630, 880]
+    text: ""
+    calibrated: true
   - area_name: 每日任务领取按钮区
     id_mark: false
-    pc_rect: [1470, 320, 1615, 870]
+    pc_rect: [1470, 310, 1615, 870]
     text: 领取
     calibrated: true
   - area_name: 活跃度进度宝箱区
     id_mark: false
     pc_rect: [330, 320, 460, 780]
+    text: ""
+    calibrated: true
+  - area_name: 活跃度20宝箱
+    id_mark: false
+    pc_rect: [360, 665, 440, 715]
+    text: "20"
+    calibrated: true
+  - area_name: 活跃度40宝箱
+    id_mark: false
+    pc_rect: [360, 578, 440, 628]
+    text: "40"
+    calibrated: true
+  - area_name: 活跃度60宝箱
+    id_mark: false
+    pc_rect: [360, 492, 440, 542]
+    text: "60"
+    calibrated: true
+  - area_name: 活跃度80宝箱
+    id_mark: false
+    pc_rect: [360, 405, 440, 455]
+    text: "80"
+    calibrated: true
+  - area_name: 活跃度100宝箱
+    id_mark: false
+    pc_rect: [360, 320, 440, 370]
+    text: "100"
+    calibrated: true
+  - area_name: 空白处关闭弹窗
+    id_mark: false
+    pc_rect: [860, 880, 1060, 940]
     text: ""
     calibrated: true
   - area_name: 返回主菜单

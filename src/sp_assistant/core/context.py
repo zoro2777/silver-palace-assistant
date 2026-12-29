@@ -44,6 +44,7 @@ class SPContext:
         self._stop_event = threading.Event()
         self._pause_event = threading.Event()
         self.current_screen: str = "world"
+        self.detected_squad: list[str] | None = None
 
         self.assets_dir = get_assets_dir(project_root)
         self.screen_registry = ScreenRegistry(self.assets_dir / "game_data" / "screen_info")
@@ -114,6 +115,7 @@ class SPContext:
         "property": 3.2,
         "battle_pass": 4.0,
         "acquaintances": 4.2,
+        "squad": 2.4,
         "agenda_daily": 2.0,
         "gift_shop": 2.0,
         "mail": 1.6,

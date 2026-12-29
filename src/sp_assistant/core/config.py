@@ -59,7 +59,7 @@ class StaminaSettings(BaseModel):
     min_stamina_reserve: int = 20
     allow_crystal_refill: bool = False
     max_runs_per_session: int = 12
-    team_id: str = "burn_break_afu"
+    team_id: str = "auto"
     character_goals: list[CharacterBuildGoal] = Field(
         default_factory=lambda: [
             CharacterBuildGoal(character_id="cinderella", target_level=80, target_skill_level=8, reward_multiplier=2, priority=1),
@@ -108,7 +108,7 @@ class HilbertHotelSettings(BaseModel):
     strategy: Literal["floor1_speedrun", "full_clear"] = "floor1_speedrun"
     target_weekly_points: int = 3000
     max_runs: int = 3
-    team_id: str = "burn_break_afu"
+    team_id: str = "auto"
     preferred_catalysts: list[str] = Field(default_factory=lambda: ["暴击", "燃烧", "攻击", "反应釜"])
     claim_stamina_revelation: bool = False
 
@@ -160,6 +160,8 @@ class OneDragonSettings(BaseModel):
     auto_start_delay_sec: int = 5
     auto_launch_game: bool = False
     show_overlay_hud: bool = True
+    smart_daily_planner: bool = True
+    auto_check_updates: bool = True
     after_finish: Literal["none", "close_game", "notify_only"] = "notify_only"
 
 

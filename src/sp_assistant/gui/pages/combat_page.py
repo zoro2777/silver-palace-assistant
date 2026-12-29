@@ -16,6 +16,7 @@ from qfluentwidgets import (
     TitleLabel,
 )
 
+from sp_assistant.combat.auto_planner import detect_live_squad, synthesize_team_rotation
 from sp_assistant.combat.engine import AutoBattleOperator
 from sp_assistant.combat.loader import CombatAssetRepository
 from sp_assistant.core.context import SPContext
@@ -26,6 +27,7 @@ class CombatPage(ScrollArea):
         super().__init__(parent)
         self.ctx = ctx
         self.repo = CombatAssetRepository(ctx.assets_dir / "game_data")
+        self._live_members: list[str] = ["cinderella", "kaodilai", "cynthia_ii", "kulaidi"]
 
         self.setObjectName("combat_page")
         self.setWidgetResizable(True)
@@ -38,7 +40,11 @@ class CombatPage(ScrollArea):
         layout.setSpacing(16)
 
         layout.addWidget(TitleLabel("自动战斗与社区排轴"))
-        layout.addWidget(BodyLabel("参考 zzz_o 状态机排轴设计，从 assets/game_data/teams/*.yml 加载社区配队、技能循环与化解/处决触发规则"))
+        layout.addWidget(
+            BodyLabel(
+                "支持「自动识别当前搭档配队并动态合成排轴」及社区手工排轴（参考 zzz_o 条件状态机与化解/处决触发规则）"
+            )
+        )
 
         select_card = CardWidget()
         sel_layout = QHBoxLayout(select_card)
@@ -47,6 +53,7 @@ class CombatPage(ScrollArea):
 
         sel_layout.addWidget(BodyLabel("当前出战配队："))
         self.team_combo = ComboBox()
+        self.team_combo.addItem("✨ 自动识别当前「搭档」并动态排轴 (auto)", userData="auto")
         for t in self.repo.list_teams():
             self.team_combo.addItem(f"{t.name} ({t.team_id})", userData=t.team_id)
         for i in range(self.team_combo.count()):
@@ -55,12 +62,15 @@ class CombatPage(ScrollArea):
                 break
         self.team_combo.currentIndexChanged.connect(self._render_team_detail)
 
+        btn_detect = PushButton("🔍 读取当前游戏配队")
+        btn_detect.clicked.connect(self._detect_live_squad)
         btn_apply = PrimaryPushButton("设为默认出战配队")
         btn_apply.clicked.connect(self._apply_team)
         btn_sim = PushButton("离线仿真 15s 排轴")
         btn_sim.clicked.connect(self._run_sim)
 
         sel_layout.addWidget(self.team_combo)
+        sel_layout.addWidget(btn_detect)
         sel_layout.addWidget(btn_apply)
         sel_layout.addWidget(btn_sim)
         sel_layout.addStretch(1)
@@ -93,7 +103,34 @@ class CombatPage(ScrollArea):
         self._render_team_detail()
 
     def _selected_team_id(self) -> str:
-        return str(self.team_combo.currentData() or "burn_break_afu")
+        return str(self.team_combo.currentData() or "auto")
+
+    def _resolve_team_for_display(self):
+        tid = self._selected_team_id()
+        if tid == "auto":
+            return synthesize_team_rotation(self._live_members, self.repo)
+        return self.repo.get_team(tid)
+
+    def _detect_live_squad(self) -> None:
+        if self.ctx.dry_run:
+            self._live_members = ["cinderella", "kaodilai", "cynthia_ii", "kulaidi"]
+            self.team_combo.setCurrentIndex(0)
+            self._render_team_detail()
+            InfoBar.info("演练模式", "已使用示例阵容生成自动排轴预览", parent=self)
+            return
+        try:
+            self.ctx.controller.bring_to_foreground()
+            members = detect_live_squad(self.ctx, self.repo)
+            if members:
+                self._live_members = members
+                self.ctx.detected_squad = members
+                self.team_combo.setCurrentIndex(0)
+                self._render_team_detail()
+                InfoBar.success("识别成功", f"已读取当前出战阵容：{', '.join(members)}", parent=self)
+            else:
+                InfoBar.warning("未识别到角色", "请先打开游戏并停在主菜单或搭档界面", parent=self)
+        except Exception as exc:
+            InfoBar.error("识别失败", str(exc), parent=self)
 
     @staticmethod
     def _format_actions(actions: object) -> str:
@@ -157,8 +194,7 @@ class CombatPage(ScrollArea):
         return f"{idx:02d}. {name}{meta_txt} => {actions_str or '(无动作)'}"
 
     def _render_team_detail(self) -> None:
-        tid = self._selected_team_id()
-        team = self.repo.get_team(tid)
+        team = self._resolve_team_for_display()
         conditional_rules = list(getattr(team, "conditional_rules", []) or [])
         member_names = []
         for cid in team.members:
@@ -205,9 +241,9 @@ class CombatPage(ScrollArea):
         InfoBar.success("已应用", f"已将体力本与希尔伯特旅馆出战配队设为 {tid}", parent=self)
 
     def _run_sim(self) -> None:
-        tid = self._selected_team_id()
+        team = self._resolve_team_for_display()
         sim_ctx = SPContext(project_root=self.ctx.project_root, dry_run=True)
-        op = AutoBattleOperator(sim_ctx, self.repo, team_id=tid)
+        op = AutoBattleOperator(sim_ctx, self.repo, team_id=team.team_id, team_override=team)
         summary = op.simulate(max_seconds=15.0)
         lines = [
             f"仿真完成：时长 {summary.duration_sec}s | 完成循环 {summary.loops_completed} 轮 | 发出指令 {summary.total_inputs} 次",

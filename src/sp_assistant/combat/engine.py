@@ -120,11 +120,27 @@ class AutoBattleOperator:
         self,
         ctx: SPContext,
         repo: CombatAssetRepository,
-        team_id: str,
+        team_id: str = "auto",
+        team_override: TeamRotationConfig | None = None,
     ) -> None:
         self.ctx = ctx
         self.repo = repo
-        self.team: TeamRotationConfig = repo.get_team(team_id)
+        if team_override is not None:
+            self.team = team_override
+        elif team_id == "auto":
+            from sp_assistant.combat.auto_planner import (
+                detect_live_squad,
+                synthesize_team_rotation,
+            )
+
+            members = getattr(ctx, "detected_squad", None)
+            if not members:
+                members = detect_live_squad(ctx, repo)
+                ctx.detected_squad = members
+            self.team = synthesize_team_rotation(members, repo)
+            ctx.log(f"[自动排轴] 已为当前配队生成战斗轴：{self.team.name}")
+        else:
+            self.team = repo.get_team(team_id)
         self.state = BattleStateTracker(members=self.team.members)
         self._sorted_reactive_rules: list[ReactiveRule] = [
             rule

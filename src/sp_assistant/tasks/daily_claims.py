@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.operation import NodeResult, Operation, node_from, operation_node
+from sp_assistant.core.resolution import Point
+from sp_assistant.core.vision import mask_uid_region
 
 
 class DailyClaimsTask(Operation):
@@ -14,6 +16,25 @@ class DailyClaimsTask(Operation):
         super().__init__(ctx, op_name=self.TASK_NAME)
         self._claimed: list[str] = []
 
+    def _claim_visible_agenda_buttons(self) -> int:
+        btn_zone = self.ctx.screen_registry.get_area("agenda_daily", "每日任务领取按钮区")
+        count = 0
+        for _ in range(5):
+            if self.ctx.should_stop():
+                break
+            hit = self.ctx.vision.find_text(
+                mask_uid_region(self.ctx.controller.capture()),
+                btn_zone.rect,
+                "领取",
+                lcs_threshold=0.8,
+            )
+            if not hit.found or hit.center is None:
+                break
+            self.ctx.controller.click(hit.center)
+            self.ctx.sleep(0.55)
+            count += 1
+        return count
+
     @operation_node("领取城中漫游活跃度", is_start=True)
     def claim_agenda(self) -> NodeResult:
         cfg = self.ctx.profile.daily_claims
@@ -21,21 +42,31 @@ class DailyClaimsTask(Operation):
             return NodeResult.skipped("红点领取任务未启用")
         if cfg.claim_agenda_activity:
             self.ctx.goto_screen("agenda_daily")
-            self.ctx.log("[日常领取] 扫描并领取城中漫游每日任务与活跃度奖励")
+            self.ctx.log("[日常领取] 扫描并领取城中漫游每日任务与 20/40/60/80/100 活跃度宝箱")
             if self.ctx.dry_run:
                 self.ctx.click_area("agenda_daily", "每日任务领取按钮区", wait_sec=0.4)
             else:
-                btn_zone = self.ctx.screen_registry.get_area("agenda_daily", "每日任务领取按钮区")
+                claimed_top = self._claim_visible_agenda_buttons()
+                # Scroll down once to catch any lower claimable daily quests
                 for _ in range(5):
-                    hit = self.ctx.vision.find_text(
-                        self.ctx.controller.capture(), btn_zone.rect, "领取", lcs_threshold=0.8
-                    )
-                    if not hit.found or hit.center is None:
+                    self.ctx.controller.mouse_wheel(-360, pt=Point(1000, 560))
+                    self.ctx.sleep(0.05)
+                self.ctx.sleep(0.35)
+                claimed_bot = self._claim_visible_agenda_buttons()
+                if claimed_top + claimed_bot > 0:
+                    self.ctx.log(f"[日常领取] 已领取 {claimed_top + claimed_bot} 项每日任务活跃度")
+                # Click all 5 vertical milestone chests (20 -> 100) and dismiss reward popups
+                for chest_area in (
+                    "活跃度20宝箱",
+                    "活跃度40宝箱",
+                    "活跃度60宝箱",
+                    "活跃度80宝箱",
+                    "活跃度100宝箱",
+                ):
+                    if self.ctx.should_stop():
                         break
-                    self.ctx.controller.click(hit.center)
-                    self.ctx.sleep(0.55)
-                # Tap milestone progress track on left
-                self.ctx.click_area("agenda_daily", "活跃度进度宝箱区", wait_sec=0.4)
+                    self.ctx.click_area("agenda_daily", chest_area, wait_sec=0.45)
+                    self.ctx.click_area("agenda_daily", "空白处关闭弹窗", wait_sec=0.25)
             self._claimed.append("agenda_daily")
         return NodeResult.ok()
 

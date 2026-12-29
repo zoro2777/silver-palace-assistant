@@ -25,6 +25,9 @@ one_dragon:
   auto_start_on_launch: false
   auto_start_delay_sec: 5
   auto_launch_game: false
+  show_overlay_hud: true
+  smart_daily_planner: true
+  auto_check_updates: true
   after_finish: notify_only
 property_income:
   enabled: true
@@ -37,7 +40,7 @@ stamina:
   min_stamina_reserve: 20
   allow_crystal_refill: false
   max_runs_per_session: 12
-  team_id: burn_break_afu
+  team_id: auto
   character_goals:
     - character_id: cinderella
       target_level: 80
@@ -67,7 +70,7 @@ hilbert_hotel:
   strategy: floor1_speedrun
   target_weekly_points: 3000
   max_runs: 3
-  team_id: burn_break_afu
+  team_id: auto
   preferred_catalysts:
     - 暴击
     - 燃烧

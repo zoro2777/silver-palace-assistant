@@ -8,6 +8,7 @@ Includes a MockGameController for deterministic offline dry-runs and unit tests.
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 import time
 from abc import ABC, abstractmethod
@@ -43,8 +44,19 @@ EXCLUDED_PROCESS_NAMES = frozenset(
         "cmd.exe",
         "python.exe",
         "pythonw.exe",
+        "silverpalaceassistant.exe",
+        "silverpalacelauncherglobal.exe",
+        "silverpalacelauncher.exe",
     }
 )
+
+
+def _is_excluded_process(proc_name_lower: str) -> bool:
+    if proc_name_lower in EXCLUDED_PROCESS_NAMES:
+        return True
+    if "assistant" in proc_name_lower or "launcher" in proc_name_lower:
+        return True
+    return False
 
 if sys.platform == "win32":
     try:
@@ -247,10 +259,12 @@ class Win32GameController(GameController):
                 return True
             pid = wintypes.DWORD(0)
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if int(pid.value) == os.getpid():
+                return True
             proc_name = self._get_process_name(int(pid.value))
             tl = title.lower()
             pl = proc_name.lower()
-            if pl in EXCLUDED_PROCESS_NAMES:
+            if _is_excluded_process(pl):
                 return True
             proc_match = any(k in pl for k in self.process_keywords)
             title_match = any(k in tl for k in self.window_keywords)
@@ -287,9 +301,10 @@ class Win32GameController(GameController):
         if not windows:
             self._cached_hwnd = 0
             return None
-        # Prefer exact process-name matches first, then largest visible client area.
+        # Prefer exact SilverPalaceClient game binary first, then process keyword, then largest window.
         windows.sort(
             key=lambda w: (
+                "silverpalaceclient" in w.process_name.lower(),
                 any(k in w.process_name.lower() for k in self.process_keywords),
                 w.client_width * w.client_height,
             ),

@@ -1,0 +1,75 @@
+name: Build & Publish Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies (Python 3.12 + ocr + dev + build)
+        shell: pwsh
+        run: |
+          uv sync --python 3.12 --python-preference only-managed --extra ocr --extra dev --extra build --link-mode=copy
+
+      - name: Run linter & unit tests
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          .\.venv\Scripts\ruff.exe check src tests
+          .\.venv\Scripts\pytest.exe -q
+
+      - name: Build standalone Windows executable via PyInstaller
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\pyinstaller.exe --noconfirm --clean packaging\silver_palace_assistant.spec
+
+      - name: Package portable release ZIP & SHA256
+        id: pkg
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } elseif ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "v" + (.\.venv\Scripts\python.exe -c "import sp_assistant; print(sp_assistant.__version__)") }
+          $zipName = "SilverPalaceAssistant-$tag-win64.zip"
+          $zipPath = "dist\$zipName"
+          Compress-Archive -Path "dist\SilverPalaceAssistant" -DestinationPath $zipPath -Force
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash
+          "$hash  $zipName" | Out-File -FilePath "dist\SHA256SUMS.txt" -Encoding ascii
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "zip_path=$zipPath" >> $env:GITHUB_OUTPUT
+
+      - name: Upload Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SilverPalaceAssistant-win64
+          path: |
+            ${{ steps.pkg.outputs.zip_path }}
+            dist/SHA256SUMS.txt
+
+      - name: Create GitHub Release (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            ${{ steps.pkg.outputs.zip_path }}
+            dist/SHA256SUMS.txt

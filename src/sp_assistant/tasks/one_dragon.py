@@ -13,6 +13,7 @@ import psutil
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.notifier import send_notification
 from sp_assistant.core.operation import Operation, OperationResult, OpStatus
+from sp_assistant.game.daily_planner import inspect_live_daily_activity
 from sp_assistant.tasks.affinity_gift import AffinityGiftTask
 from sp_assistant.tasks.daily_claims import DailyClaimsTask
 from sp_assistant.tasks.hilbert_hotel import HilbertHotelTask
@@ -122,6 +123,29 @@ def run_one_dragon(ctx: SPContext, only_tasks: list[str] | None = None) -> OneDr
             results=[],
             notified=False,
         )
+
+    # Smart Daily Activity Planner: inspect 城中漫游 and skip heavy optional tasks when 100/100 is covered
+    smart_skip: set[str] = set()
+    if (
+        only_tasks is None
+        and not ctx.dry_run
+        and getattr(ctx.profile.one_dragon, "smart_daily_planner", True)
+    ):
+        try:
+            daily_plan = inspect_live_daily_activity(ctx)
+            if daily_plan.will_reach_cap:
+                if "hilbert_hotel" not in daily_plan.recommended_task_ids:
+                    smart_skip.add("hilbert_hotel")
+                    ctx.log("[每日智能规划] 无需打希尔伯特旅馆即可领满 100/100 今日活跃奖励，本次自动跳过旅馆")
+                if (
+                    daily_plan.current_points + daily_plan.claimable_points >= daily_plan.target_points
+                    and "affinity_gift" not in daily_plan.recommended_task_ids
+                ):
+                    smart_skip.add("affinity_gift")
+                    ctx.log("[每日智能规划] 今日活跃度已达 100/100，本次自动跳过非必须的送礼步骤")
+        except Exception as exc:
+            ctx.log(f"[每日智能规划] 扫描城中漫游异常，回退默认顺序执行：{exc}")
+
     for task_id in order:
         if ctx.should_stop():
             overall = OpStatus.STOPPED
@@ -129,6 +153,17 @@ def run_one_dragon(ctx: SPContext, only_tasks: list[str] | None = None) -> OneDr
             break
         if task_id not in TASK_CLASSES:
             ctx.log(f"[一条龙] 忽略未知任务 ID: {task_id}")
+            continue
+        if task_id in smart_skip:
+            results.append(
+                OperationResult(
+                    op_name=TASK_LABELS.get(task_id, task_id),
+                    status=OpStatus.SKIPPED,
+                    message="每日智能规划判定今日活跃度已足够，自动跳过",
+                    elapsed_sec=0.0,
+                    steps_executed=0,
+                )
+            )
             continue
         res = run_single_task(ctx, task_id)
         results.append(res)

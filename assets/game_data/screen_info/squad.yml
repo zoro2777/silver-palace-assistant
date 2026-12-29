@@ -1,0 +1,27 @@
+screen_id: squad
+screen_name: 搭档编队
+pc_alt: false
+area_list:
+  - area_name: 搭档界面标题
+    id_mark: true
+    pc_rect: [96, 40, 185, 92]
+    text: 搭档
+    lcs_percent: 0.7
+    calibrated: true
+  - area_name: 搭档槽位标题
+    id_mark: true
+    pc_rect: [96, 102, 195, 145]
+    text: 搭档1
+    lcs_percent: 0.5
+    calibrated: true
+  - area_name: 编队成员名称扫描区
+    id_mark: false
+    pc_rect: [380, 600, 1620, 790]
+    text: ""
+    calibrated: true
+  - area_name: 返回主菜单
+    id_mark: false
+    pc_rect: [1818, 36, 1874, 86]
+    key_shortcut: esc
+    goto_list: [main_menu]
+    calibrated: true

@@ -65,4 +65,5 @@ area_list:
     id_mark: false
     pc_rect: [728, 405, 830, 505]
     text: 搭档
+    goto_list: [squad]
     calibrated: true

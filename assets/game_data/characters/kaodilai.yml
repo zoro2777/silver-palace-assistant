@@ -1,0 +1,45 @@
+character_id: kaodilai
+name: 考狄莱
+role: sub_dps
+combat_class: 调查员
+faction: 事务所
+reactor_element: silver
+rarity: 5
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 连续轻击衔接协同与速切节奏
+heavy_attack:
+  key: lmb
+  hold_sec: 0.42
+  description: 蓄力重击触发额外破韧与追击
+skill:
+  key: e
+  cooldown_sec: 7.0
+  hold_sec: 0.08
+  description: 速切战技挂增益/副C协同伤害，为主C创造爆发窗口
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 群体协同绝技，配合主C大招联动爆发
+dodge:
+  key: shift
+  cooldown_sec: 0.6
+  description: 快速位移躲避并取消后摇
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+  description: 化解弹反衔接反击
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_silver_domain
+  - skill_domain
+  - exp_domain
+favorite_gifts:
+  - silver_pocket_watch
+  - vintage_vinyl
+community_notes: 常见与厄什栗、馨西亚二世、库拉蒂组成主力配队，适合速切 E/Q 协同补伤后切回主C驻场爆发。
