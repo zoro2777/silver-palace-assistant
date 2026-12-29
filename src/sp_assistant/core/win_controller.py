@@ -18,8 +18,33 @@ import numpy as np
 
 from sp_assistant.core.resolution import BASE_HEIGHT, BASE_WIDTH, Point, Rect, ResolutionProfile
 
-DEFAULT_WINDOW_KEYWORDS = ("白银之城", "Silver Palace", "SilverPalace")
-DEFAULT_PROCESS_KEYWORDS = ("silverpalace", "silver_palace", "baiyin")
+DEFAULT_WINDOW_KEYWORDS = ("SilverPalace", "白银之城", "Silver Palace")
+DEFAULT_PROCESS_KEYWORDS = (
+    "silverpalaceclient-win64-shipping.exe",
+    "silverpalaceclient",
+    "silverpalace",
+    "silver_palace",
+    "baiyin",
+)
+EXCLUDED_PROCESS_NAMES = frozenset(
+    {
+        "msedge.exe",
+        "chrome.exe",
+        "firefox.exe",
+        "brave.exe",
+        "opera.exe",
+        "antigravity.exe",
+        "code.exe",
+        "cursor.exe",
+        "explorer.exe",
+        "windowsterminal.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "cmd.exe",
+        "python.exe",
+        "pythonw.exe",
+    }
+)
 
 if sys.platform == "win32":
     try:
@@ -225,7 +250,11 @@ class Win32GameController(GameController):
             proc_name = self._get_process_name(int(pid.value))
             tl = title.lower()
             pl = proc_name.lower()
-            if any(k in tl for k in self.window_keywords) or any(k in pl for k in self.process_keywords):
+            if pl in EXCLUDED_PROCESS_NAMES:
+                return True
+            proc_match = any(k in pl for k in self.process_keywords)
+            title_match = any(k in tl for k in self.window_keywords)
+            if proc_match or title_match:
                 crect = RECT()
                 if not user32.GetClientRect(hwnd, ctypes.byref(crect)):
                     return True
@@ -258,8 +287,14 @@ class Win32GameController(GameController):
         if not windows:
             self._cached_hwnd = 0
             return None
-        # Prefer the largest visible window (avoids small launcher/tray windows).
-        windows.sort(key=lambda w: w.client_width * w.client_height, reverse=True)
+        # Prefer exact process-name matches first, then largest visible client area.
+        windows.sort(
+            key=lambda w: (
+                any(k in w.process_name.lower() for k in self.process_keywords),
+                w.client_width * w.client_height,
+            ),
+            reverse=True,
+        )
         chosen = windows[0]
         self._cached_hwnd = chosen.hwnd
         return chosen
@@ -282,6 +317,35 @@ class Win32GameController(GameController):
         user32 = ctypes.windll.user32
         gdi32 = ctypes.windll.gdi32
         w, h = info.client_width, info.client_height
+
+        # Explicit 64-bit Win32 signatures to avoid pointer truncation/OverflowError.
+        user32.GetDC.argtypes = [wintypes.HWND]
+        user32.GetDC.restype = wintypes.HDC
+        user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+        user32.ReleaseDC.restype = ctypes.c_int
+        user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+        user32.PrintWindow.restype = wintypes.BOOL
+
+        gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+        gdi32.CreateCompatibleDC.restype = wintypes.HDC
+        gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+        gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+        gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+        gdi32.SelectObject.restype = wintypes.HGDIOBJ
+        gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+        gdi32.DeleteObject.restype = wintypes.BOOL
+        gdi32.DeleteDC.argtypes = [wintypes.HDC]
+        gdi32.DeleteDC.restype = wintypes.BOOL
+        gdi32.BitBlt.argtypes = [
+            wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD,
+        ]
+        gdi32.BitBlt.restype = wintypes.BOOL
+        gdi32.GetDIBits.argtypes = [
+            wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT,
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT,
+        ]
+        gdi32.GetDIBits.restype = ctypes.c_int
 
         class BITMAPINFOHEADER(ctypes.Structure):
             _fields_ = [
@@ -337,10 +401,11 @@ class Win32GameController(GameController):
         info = self.get_window_info()
         if info is None:
             raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
-        frame = self._capture_raw(info, use_print_window=False)
+        # Prefer PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT) first so occluded windows
+        # still produce clean unoccluded game frames; fallback to desktop BitBlt if needed.
+        frame = self._capture_raw(info, use_print_window=True)
         if float(frame.mean()) < 1.0:
-            # Fallback to PrintWindow when BitBlt returns a black DirectX/UE5 surface.
-            fallback = self._capture_raw(info, use_print_window=True)
+            fallback = self._capture_raw(info, use_print_window=False)
             if float(fallback.mean()) > float(frame.mean()):
                 return fallback
         return frame

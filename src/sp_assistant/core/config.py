@@ -10,8 +10,16 @@ from pydantic import BaseModel, Field
 
 
 class WindowSettings(BaseModel):
-    window_keywords: list[str] = Field(default_factory=lambda: ["白银之城", "Silver Palace", "SilverPalace"])
-    process_keywords: list[str] = Field(default_factory=lambda: ["silverpalace", "silver_palace", "baiyin"])
+    window_keywords: list[str] = Field(default_factory=lambda: ["SilverPalace", "白银之城", "Silver Palace"])
+    process_keywords: list[str] = Field(
+        default_factory=lambda: [
+            "silverpalaceclient-win64-shipping.exe",
+            "silverpalaceclient",
+            "silverpalace",
+            "silver_palace",
+            "baiyin",
+        ]
+    )
     base_width: int = 1920
     base_height: int = 1080
     auto_scale_resolution: bool = True

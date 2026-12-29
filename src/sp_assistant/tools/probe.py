@@ -60,10 +60,16 @@ def run_environment_probe(ctx: SPContext, save_capture: bool = True) -> ProbeRep
         )
 
     is_1080p = (win.client_width == BASE_WIDTH and win.client_height == BASE_HEIGHT)
+    is_16_9 = abs((win.client_width / max(1, win.client_height)) - (16.0 / 9.0)) < 0.01
     if not is_1080p:
-        notes.append(
-            f"当前客户区分辨率为 {win.client_width}x{win.client_height}（非原生 1920x1080），已启用自动比例缩放，但首次建档建议切至 1920x1080 窗口模式。"
-        )
+        if is_16_9:
+            notes.append(
+                f"当前客户区为标准 16:9 ({win.client_width}x{win.client_height})：截图将自动等比归一化到 1920x1080，点击坐标会自动等比缩放回 {win.client_width}x{win.client_height}，可直接用于建档与运行。"
+            )
+        else:
+            notes.append(
+                f"当前客户区为非 16:9 比例 ({win.client_width}x{win.client_height})：建议改选 1600x900 或 1920x1080（标准 16:9），避免界面边距比例偏移。"
+            )
 
     capture_ok = False
     mean_luma = 0.0

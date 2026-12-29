@@ -1,10 +1,12 @@
 profile_name: 默认账号 (01)
 window:
   window_keywords:
+    - SilverPalace
     - 白银之城
     - Silver Palace
-    - SilverPalace
   process_keywords:
+    - silverpalaceclient-win64-shipping.exe
+    - silverpalaceclient
     - silverpalace
     - silver_palace
     - baiyin
