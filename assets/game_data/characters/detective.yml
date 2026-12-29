@@ -1,0 +1,40 @@
+character_id: detective
+name: 主角（侦探）
+role: sub_dps
+reactor_element: physical
+rarity: 5
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 武士刀近战连斩 / 火铳远程补伤
+heavy_attack:
+  key: lmb
+  hold_sec: 0.42
+  description: 双武器蓄力攻击
+skill:
+  key: e
+  cooldown_sec: 6.0
+  hold_sec: 0.08
+  description: 武器切换技与破绽压制
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 侦探终结技
+dodge:
+  key: shift
+  cooldown_sec: 0.6
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 0.9
+  description: 完美化解收益极高，可迅速转守为攻
+execution:
+  key: f
+  cooldown_sec: 2.0
+growth_domains:
+  - ascension_silver_domain
+  - exp_domain
+favorite_gifts:
+  - silver_pocket_watch
+  - brass_goggles
+community_notes: 副C/补轴位，完美化解收益高，负责填补主C技能真空期。

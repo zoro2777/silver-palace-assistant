@@ -1,0 +1,39 @@
+character_id: afu
+name: 阿芙
+role: main_dps
+reactor_element: burn
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 喷射器平A挂燃烧
+heavy_attack:
+  key: lmb
+  hold_sec: 0.40
+  description: 爆发形态强袭
+skill:
+  key: e
+  cooldown_sec: 5.0
+  hold_sec: 0.08
+  description: 切换爆发喷射/高频燃烧破盾，配合闪避滑铲取消后摇
+ultimate:
+  key: q
+  cooldown_sec: 14.0
+  hold_sec: 0.08
+  description: 大范围燃烧爆发
+dodge:
+  key: shift
+  cooldown_sec: 0.55
+  description: 滑铲取消技能后摇（A-E-闪核心循环）
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+execution:
+  key: f
+  cooldown_sec: 2.0
+growth_domains:
+  - ascension_fire_domain
+  - exp_domain
+favorite_gifts:
+  - brass_goggles
+community_notes: 平民四星战神，社区主流采用「A-E-闪」滑铲取消流打出高额燃烧与破盾效率。

@@ -1,0 +1,25 @@
+gifts:
+  - gift_id: silver_pocket_watch
+    name: 银雕怀表
+    unit_price: 2500
+    currency: silver_coin
+    shop_tab_text: 礼仪杂货
+    preferred_by: [cinderella, detective]
+  - gift_id: victorian_tea_set
+    name: 维多利亚红茶礼盒
+    unit_price: 2000
+    currency: silver_coin
+    shop_tab_text: 礼仪杂货
+    preferred_by: [cynthia_ii, red_rose]
+  - gift_id: brass_goggles
+    name: 蒸汽黄铜护目镜
+    unit_price: 2200
+    currency: silver_coin
+    shop_tab_text: 礼仪杂货
+    preferred_by: [afu, detective]
+  - gift_id: velvet_rose_brooch
+    name: 丝绒红蔷薇胸针
+    unit_price: 3000
+    currency: silver_coin
+    shop_tab_text: 礼仪杂货
+    preferred_by: [red_rose, cinderella]

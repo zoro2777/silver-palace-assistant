@@ -1,0 +1,158 @@
+"""Central runtime context (SPContext) bridging config, controller, vision, routing, and logging."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from sp_assistant.core.config import AppProfile, ConfigManager
+from sp_assistant.core.screen import RouteStep, ScreenRegistry
+from sp_assistant.core.vision import VisionEngine
+from sp_assistant.core.win_controller import (
+    GameController,
+    MockGameController,
+    Win32GameController,
+)
+
+
+def find_project_root() -> Path:
+    """Locate project root containing assets/ and pyproject.toml."""
+    cur = Path(__file__).resolve()
+    for parent in [cur.parent, *cur.parents]:
+        if (parent / "assets" / "game_data").exists():
+            return parent
+    return Path.cwd()
+
+
+class SPContext:
+    """Shared execution context injected into every Operation, Task, and GUI worker."""
+
+    def __init__(
+        self,
+        project_root: Path | None = None,
+        instance_id: str = "01",
+        dry_run: bool = False,
+        controller: GameController | None = None,
+        log_callback: Callable[[str], None] | None = None,
+    ) -> None:
+        self.project_root = project_root or find_project_root()
+        self.config_manager = ConfigManager(self.project_root, instance_id=instance_id)
+        self.profile: AppProfile = self.config_manager.load()
+        self.dry_run = dry_run
+        self._log_callback = log_callback
+        self.logs: list[str] = []
+
+        self._stop_event = threading.Event()
+        self._pause_event = threading.Event()
+        self.current_screen: str = "world"
+
+        self.assets_dir = self.project_root / "assets"
+        self.screen_registry = ScreenRegistry(self.assets_dir / "game_data" / "screen_info")
+        self.vision = VisionEngine(templates_dir=self.assets_dir / "templates")
+
+        if controller is not None:
+            self.controller = controller
+        elif dry_run:
+            self.controller = MockGameController(
+                width=self.profile.window.base_width,
+                height=self.profile.window.base_height,
+                auto_scale=self.profile.window.auto_scale_resolution,
+            )
+        else:
+            self.controller = Win32GameController(
+                window_keywords=tuple(self.profile.window.window_keywords),
+                process_keywords=tuple(self.profile.window.process_keywords),
+                auto_scale=self.profile.window.auto_scale_resolution,
+                require_foreground=self.profile.window.require_foreground,
+            )
+
+    def log(self, message: str) -> None:
+        ts = time.strftime("%H:%M:%S")
+        line = f"[{ts}] {message}"
+        self.logs.append(line)
+        if self._log_callback is not None:
+            self._log_callback(line)
+
+    def request_stop(self) -> None:
+        self._stop_event.set()
+        self._pause_event.clear()
+
+    def reset_control_flags(self) -> None:
+        self._stop_event.clear()
+        self._pause_event.clear()
+
+    def set_paused(self, paused: bool) -> None:
+        if paused:
+            self._pause_event.set()
+        else:
+            self._pause_event.clear()
+
+    def should_stop(self) -> bool:
+        return self._stop_event.is_set()
+
+    def wait_if_paused(self) -> None:
+        while self._pause_event.is_set() and not self._stop_event.is_set():
+            time.sleep(0.05)
+
+    def sleep(self, seconds: float) -> None:
+        if self.dry_run or seconds <= 0:
+            return
+        end = time.perf_counter() + seconds
+        while time.perf_counter() < end:
+            if self.should_stop():
+                return
+            time.sleep(min(0.05, max(0.0, end - time.perf_counter())))
+
+    def reload_profile(self) -> AppProfile:
+        self.profile = self.config_manager.load()
+        return self.profile
+
+    def save_profile(self) -> Path:
+        return self.config_manager.save(self.profile)
+
+    def goto_screen(self, target_screen: str, start_screen: str | None = None) -> list[RouteStep]:
+        """Navigate along the YAML screen_info graph from start/current screen to target."""
+        origin = start_screen or self.current_screen
+        if not self.dry_run and start_screen is None:
+            frame = self.controller.capture()
+            detected, _ = self.screen_registry.detect_screen(frame, self.vision)
+            if detected:
+                origin = detected
+
+        route = self.screen_registry.find_route(origin, target_screen)
+        if origin == target_screen:
+            self.current_screen = target_screen
+            return []
+
+        if not route:
+            # Fallback: return to world via ESC then route from world
+            if origin != "world":
+                self.controller.key_press("esc")
+                self.sleep(0.4)
+                route = self.screen_registry.find_route("world", target_screen)
+                if not route:
+                    self.log(f"[路由] 无法从 {origin} 路由到 {target_screen}")
+                    return []
+
+        for step in route:
+            if self.should_stop():
+                break
+            if step.area.key_shortcut:
+                self.log(f"[路由] {step.from_screen} --(按键 {step.area.key_shortcut})--> {step.to_screen}")
+                self.controller.key_press(step.area.key_shortcut)
+            else:
+                self.log(f"[路由] {step.from_screen} --(点击 {step.area_name})--> {step.to_screen}")
+                self.controller.click_rect(step.area.rect)
+            self.sleep(0.5)
+            self.current_screen = step.to_screen
+        return route
+
+    def click_area(self, screen_key: str, area_name: str, wait_sec: float = 0.35) -> None:
+        area = self.screen_registry.get_area(screen_key, area_name)
+        if area.key_shortcut:
+            self.controller.key_press(area.key_shortcut)
+        else:
+            self.controller.click_rect(area.rect)
+        self.sleep(wait_sec)

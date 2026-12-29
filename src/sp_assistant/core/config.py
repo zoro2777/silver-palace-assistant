@@ -1,0 +1,161 @@
+"""Strongly-typed YAML configuration models for Silver Palace Assistant."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, Field
+
+
+class WindowSettings(BaseModel):
+    window_keywords: list[str] = Field(default_factory=lambda: ["白银之城", "Silver Palace", "SilverPalace"])
+    process_keywords: list[str] = Field(default_factory=lambda: ["silverpalace", "silver_palace", "baiyin"])
+    base_width: int = 1920
+    base_height: int = 1080
+    auto_scale_resolution: bool = True
+    require_foreground: bool = True
+    game_exe_path: str = ""
+
+
+class PropertySettings(BaseModel):
+    enabled: bool = True
+    claim_income: bool = True
+    reassign_assistants: bool = True
+
+
+class CharacterBuildGoal(BaseModel):
+    character_id: str
+    target_level: int = 70
+    target_skill_level: int = 8
+    farm_motivation_card: bool = True
+    farm_revelation_gear: bool = False
+    reward_multiplier: Literal[1, 2] = 2
+    priority: int = 1
+
+
+class CustomDomainTarget(BaseModel):
+    domain_id: str
+    runs: int = 4
+    reward_multiplier: Literal[1, 2] = 2
+    enabled: bool = True
+
+
+class StaminaSettings(BaseModel):
+    enabled: bool = True
+    mode: Literal["character_growth", "custom"] = "character_growth"
+    default_reward_multiplier: Literal[1, 2] = 2
+    min_stamina_reserve: int = 20
+    allow_crystal_refill: bool = False
+    max_runs_per_session: int = 12
+    team_id: str = "burn_break_afu"
+    character_goals: list[CharacterBuildGoal] = Field(
+        default_factory=lambda: [
+            CharacterBuildGoal(character_id="cinderella", target_level=80, target_skill_level=8, reward_multiplier=2, priority=1),
+            CharacterBuildGoal(character_id="afu", target_level=70, target_skill_level=7, reward_multiplier=2, priority=2),
+        ]
+    )
+    custom_targets: list[CustomDomainTarget] = Field(
+        default_factory=lambda: [
+            CustomDomainTarget(domain_id="exp_domain", runs=2, reward_multiplier=2),
+            CustomDomainTarget(domain_id="skill_domain", runs=2, reward_multiplier=2),
+        ]
+    )
+
+
+class HilbertHotelSettings(BaseModel):
+    enabled: bool = True
+    strategy: Literal["floor1_speedrun", "full_clear"] = "floor1_speedrun"
+    target_weekly_points: int = 10000
+    max_runs: int = 3
+    team_id: str = "burn_break_afu"
+    preferred_catalysts: list[str] = Field(default_factory=lambda: ["暴击", "燃烧", "攻击", "反应釜"])
+    claim_stamina_revelation: bool = False
+
+
+class DailyClaimsSettings(BaseModel):
+    enabled: bool = True
+    claim_agenda_activity: bool = True
+    claim_mail: bool = True
+    claim_battle_pass: bool = True
+
+
+class GiftTarget(BaseModel):
+    character_id: str
+    gift_id: str
+    daily_count: int = 3
+    enabled: bool = True
+
+
+class AffinityGiftSettings(BaseModel):
+    enabled: bool = True
+    auto_buy_when_empty: bool = True
+    daily_budget_cap: int = 50000
+    targets: list[GiftTarget] = Field(
+        default_factory=lambda: [
+            GiftTarget(character_id="cinderella", gift_id="silver_pocket_watch", daily_count=3),
+            GiftTarget(character_id="cynthia_ii", gift_id="victorian_tea_set", daily_count=2),
+        ]
+    )
+
+
+class NotificationSettings(BaseModel):
+    enabled: bool = False
+    webhook_url: str = ""
+    notify_on_success: bool = True
+    notify_on_failure: bool = True
+
+
+class OneDragonSettings(BaseModel):
+    task_order: list[str] = Field(
+        default_factory=lambda: [
+            "property_income",
+            "stamina_farm",
+            "hilbert_hotel",
+            "affinity_gift",
+            "daily_claims",
+        ]
+    )
+    after_finish: Literal["none", "close_game", "notify_only"] = "notify_only"
+
+
+class AppProfile(BaseModel):
+    profile_name: str = "默认账号 (01)"
+    window: WindowSettings = Field(default_factory=WindowSettings)
+    one_dragon: OneDragonSettings = Field(default_factory=OneDragonSettings)
+    property_income: PropertySettings = Field(default_factory=PropertySettings)
+    stamina: StaminaSettings = Field(default_factory=StaminaSettings)
+    hilbert_hotel: HilbertHotelSettings = Field(default_factory=HilbertHotelSettings)
+    daily_claims: DailyClaimsSettings = Field(default_factory=DailyClaimsSettings)
+    affinity_gift: AffinityGiftSettings = Field(default_factory=AffinityGiftSettings)
+    notification: NotificationSettings = Field(default_factory=NotificationSettings)
+
+
+class ConfigManager:
+    """Loads/saves multi-instance YAML profiles with safe defaults."""
+
+    def __init__(self, project_root: Path, instance_id: str = "01") -> None:
+        self.project_root = project_root
+        self.instance_id = instance_id
+        self.default_template = project_root / "config" / "profiles" / "default.yml"
+        self.profile_path = project_root / "config" / instance_id / "profile.yml"
+
+    def load(self) -> AppProfile:
+        if self.profile_path.exists():
+            raw = yaml.safe_load(self.profile_path.read_text(encoding="utf-8")) or {}
+            return AppProfile.model_validate(raw)
+        if self.default_template.exists():
+            raw = yaml.safe_load(self.default_template.read_text(encoding="utf-8")) or {}
+            return AppProfile.model_validate(raw)
+        return AppProfile()
+
+    def save(self, profile: AppProfile) -> Path:
+        self.profile_path.parent.mkdir(parents=True, exist_ok=True)
+        dumped = yaml.safe_dump(
+            profile.model_dump(mode="json"),
+            allow_unicode=True,
+            sort_keys=False,
+        )
+        self.profile_path.write_text(dumped, encoding="utf-8")
+        return self.profile_path

@@ -1,0 +1,39 @@
+character_id: cinderella
+name: 灰姑娘（雷可司）
+role: main_dps
+reactor_element: silver
+rarity: 5
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 连续轻击积攒爆发资源
+heavy_attack:
+  key: lmb
+  hold_sec: 0.45
+  description: 重击强化爆发
+skill:
+  key: e
+  cooldown_sec: 6.0
+  hold_sec: 0.08
+  description: 核心输出战技
+ultimate:
+  key: q
+  cooldown_sec: 16.0
+  hold_sec: 0.08
+  description: 高倍率清场/首领绝技
+dodge:
+  key: shift
+  cooldown_sec: 0.6
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+execution:
+  key: f
+  cooldown_sec: 2.0
+growth_domains:
+  - ascension_silver_domain
+  - exp_domain
+favorite_gifts:
+  - silver_pocket_watch
+  - velvet_rose_brooch
+community_notes: T0 主C核心，依赖红蔷薇暴伤拐与馨西亚二世聚怪增伤后进场倾泻爆发。

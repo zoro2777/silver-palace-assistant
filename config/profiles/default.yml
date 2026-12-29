@@ -1,0 +1,94 @@
+profile_name: 默认账号 (01)
+window:
+  window_keywords:
+    - 白银之城
+    - Silver Palace
+    - SilverPalace
+  process_keywords:
+    - silverpalace
+    - silver_palace
+    - baiyin
+  base_width: 1920
+  base_height: 1080
+  auto_scale_resolution: true
+  require_foreground: true
+  game_exe_path: ""
+one_dragon:
+  task_order:
+    - property_income
+    - stamina_farm
+    - hilbert_hotel
+    - affinity_gift
+    - daily_claims
+  after_finish: notify_only
+property_income:
+  enabled: true
+  claim_income: true
+  reassign_assistants: true
+stamina:
+  enabled: true
+  mode: character_growth
+  default_reward_multiplier: 2
+  min_stamina_reserve: 20
+  allow_crystal_refill: false
+  max_runs_per_session: 12
+  team_id: burn_break_afu
+  character_goals:
+    - character_id: cinderella
+      target_level: 80
+      target_skill_level: 8
+      farm_motivation_card: true
+      farm_revelation_gear: false
+      reward_multiplier: 2
+      priority: 1
+    - character_id: afu
+      target_level: 70
+      target_skill_level: 7
+      farm_motivation_card: false
+      farm_revelation_gear: false
+      reward_multiplier: 2
+      priority: 2
+  custom_targets:
+    - domain_id: exp_domain
+      runs: 2
+      reward_multiplier: 2
+      enabled: true
+    - domain_id: skill_domain
+      runs: 2
+      reward_multiplier: 2
+      enabled: true
+hilbert_hotel:
+  enabled: true
+  strategy: floor1_speedrun
+  target_weekly_points: 10000
+  max_runs: 3
+  team_id: burn_break_afu
+  preferred_catalysts:
+    - 暴击
+    - 燃烧
+    - 攻击
+    - 反应釜
+  claim_stamina_revelation: false
+daily_claims:
+  enabled: true
+  claim_agenda_activity: true
+  claim_mail: true
+  claim_battle_pass: true
+affinity_gift:
+  enabled: true
+  auto_buy_when_empty: true
+  daily_budget_cap: 50000
+  targets:
+    - character_id: cinderella
+      gift_id: silver_pocket_watch
+      daily_count: 3
+      enabled: true
+    - character_id: cynthia_ii
+      gift_id: victorian_tea_set
+      daily_count: 2
+      enabled: true
+notification:
+  enabled: false
+  webhook_url: ""
+  notify_on_success: true
+  notify_on_failure: true

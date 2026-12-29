@@ -1,0 +1,47 @@
+screen_id: stamina_domains
+screen_name: 体力副本选择
+pc_alt: false
+area_list:
+  - area_name: 副本标题
+    id_mark: true
+    pc_rect: [70, 35, 360, 105]
+    text: 历练
+    calibrated: false
+  - area_name: 副本分类列表区域
+    id_mark: false
+    pc_rect: [80, 160, 480, 960]
+    text: ""
+    calibrated: false
+  - area_name: 传送并挑战按钮
+    id_mark: false
+    pc_rect: [1520, 920, 1840, 1010]
+    text: 挑战
+    goto_list: [battle]
+    calibrated: false
+  - area_name: 单倍领奖按钮
+    id_mark: false
+    pc_rect: [660, 780, 920, 870]
+    text: 单倍领取
+    calibrated: false
+  - area_name: 双倍领奖按钮
+    id_mark: false
+    pc_rect: [990, 780, 1260, 870]
+    text: 双倍领取
+    calibrated: false
+  - area_name: 再次挑战按钮
+    id_mark: false
+    pc_rect: [1040, 910, 1340, 995]
+    text: 再次挑战
+    calibrated: false
+  - area_name: 退出副本按钮
+    id_mark: false
+    pc_rect: [580, 910, 880, 995]
+    text: 离开副本
+    goto_list: [world]
+    calibrated: false
+  - area_name: 返回主菜单
+    id_mark: false
+    pc_rect: [40, 35, 130, 105]
+    key_shortcut: esc
+    goto_list: [main_menu]
+    calibrated: false

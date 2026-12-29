@@ -1,0 +1,55 @@
+team_id: general_4p_cycle
+name: 通用四人轮切保底排轴
+author: Silver Palace Assistant Builtin
+source_notes: 任意四人小队通用，不挑角色，依次切人打 E/Q + 普攻，适合开荒/旅馆临时换阵。
+members:
+  - detective
+  - afu
+  - cynthia_ii
+  - sustain_generic
+tick_interval_sec: 0.15
+opener:
+  - op: switch
+    target: "4"
+    comment: 4号位生存起手
+  - op: skill
+  - op: switch
+    target: "3"
+    comment: 3号位辅助起手
+  - op: skill
+  - op: ultimate
+  - op: switch
+    target: "1"
+    comment: 切1号位主C
+loop:
+  - op: skill
+    comment: 1号位战技
+  - op: attack
+    repeat: 4
+    interval_sec: 0.14
+  - op: ultimate
+  - op: switch
+    target: "2"
+    comment: 切2号位副C
+  - op: skill
+  - op: attack
+    repeat: 3
+    interval_sec: 0.14
+  - op: switch
+    target: "3"
+    comment: 切3号位补辅助
+  - op: skill
+  - op: switch
+    target: "1"
+    comment: 回到1号位
+reactive_rules:
+  - name: 通用化解
+    trigger: parry_flash
+    cooldown_sec: 1.8
+    actions:
+      - op: parry
+  - name: 通用处决
+    trigger: execution_prompt
+    cooldown_sec: 2.5
+    actions:
+      - op: execute

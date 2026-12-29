@@ -1,0 +1,30 @@
+screen_id: battle_pass
+screen_name: 大月卡纪行
+pc_alt: false
+area_list:
+  - area_name: 大月卡界面标题
+    id_mark: true
+    pc_rect: [70, 35, 360, 105]
+    text: 纪行
+    calibrated: false
+  - area_name: 任务页签
+    id_mark: false
+    pc_rect: [860, 40, 1060, 110]
+    text: 任务
+    calibrated: false
+  - area_name: 奖励页签
+    id_mark: false
+    pc_rect: [620, 40, 820, 110]
+    text: 奖励
+    calibrated: false
+  - area_name: 一键领取经验或奖励
+    id_mark: false
+    pc_rect: [1540, 920, 1840, 1010]
+    text: 一键领取
+    calibrated: false
+  - area_name: 返回主菜单
+    id_mark: false
+    pc_rect: [40, 35, 130, 105]
+    key_shortcut: esc
+    goto_list: [main_menu]
+    calibrated: false

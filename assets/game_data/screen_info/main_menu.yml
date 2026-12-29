@@ -1,0 +1,64 @@
+screen_id: main_menu
+screen_name: 主菜单
+pc_alt: false
+area_list:
+  - area_name: 菜单标题标识
+    id_mark: true
+    pc_rect: [60, 40, 320, 110]
+    text: 侦探档案
+    lcs_percent: 0.5
+    calibrated: false
+  - area_name: 返回大世界
+    id_mark: false
+    pc_rect: [40, 960, 160, 1040]
+    key_shortcut: esc
+    goto_list: [world]
+    calibrated: false
+  - area_name: 房产入口
+    id_mark: false
+    pc_rect: [1280, 260, 1520, 380]
+    text: 房产
+    goto_list: [property]
+    calibrated: false
+  - area_name: 体力历练入口
+    id_mark: false
+    pc_rect: [1540, 260, 1780, 380]
+    text: 历练
+    goto_list: [stamina_domains]
+    calibrated: false
+  - area_name: 希尔伯特旅馆入口
+    id_mark: false
+    pc_rect: [1280, 420, 1520, 540]
+    text: 希尔伯特旅馆
+    goto_list: [hilbert_hotel]
+    calibrated: false
+  - area_name: 城中漫游入口
+    id_mark: false
+    pc_rect: [1540, 420, 1780, 540]
+    text: 城中漫游
+    goto_list: [agenda_daily]
+    calibrated: false
+  - area_name: 邮件入口
+    id_mark: false
+    pc_rect: [110, 620, 240, 700]
+    text: 邮件
+    goto_list: [mail]
+    calibrated: false
+  - area_name: 大月卡入口
+    id_mark: false
+    pc_rect: [1280, 580, 1520, 700]
+    text: 纪行
+    goto_list: [battle_pass]
+    calibrated: false
+  - area_name: 结识与送礼入口
+    id_mark: false
+    pc_rect: [1540, 580, 1780, 700]
+    text: 伙伴
+    goto_list: [acquaintances]
+    calibrated: false
+  - area_name: 商店入口
+    id_mark: false
+    pc_rect: [1280, 740, 1520, 860]
+    text: 商店
+    goto_list: [gift_shop]
+    calibrated: false

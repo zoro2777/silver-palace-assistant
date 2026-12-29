@@ -1,0 +1,35 @@
+character_id: sustain_generic
+name: 生存位（汀思黎/法索/菲斯）
+role: sustain
+reactor_element: shield
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+heavy_attack:
+  key: lmb
+  hold_sec: 0.40
+skill:
+  key: e
+  cooldown_sec: 10.0
+  hold_sec: 0.08
+  description: 护盾/治疗保障队伍容错
+ultimate:
+  key: q
+  cooldown_sec: 18.0
+  hold_sec: 0.08
+  description: 紧急群奶/减伤领域
+dodge:
+  key: shift
+  cooldown_sec: 0.65
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+execution:
+  key: f
+  cooldown_sec: 2.0
+growth_domains:
+  - exp_domain
+favorite_gifts:
+  - victorian_tea_set
+community_notes: 通用生存位模板，护盾或治疗就绪时切出施放 E/Q 后立即下场。

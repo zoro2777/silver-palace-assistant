@@ -1,0 +1,436 @@
+"""Non-invasive Win32 window capture and OS-level SendInput controller.
+
+Uses only standard OS window APIs (EnumWindows, GetClientRect, ClientToScreen,
+BitBlt / PrintWindow) and foreground-checked SendInput for keyboard/mouse actions.
+Includes a MockGameController for deterministic offline dry-runs and unit tests.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import sys
+import time
+from abc import ABC, abstractmethod
+from ctypes import wintypes
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from sp_assistant.core.resolution import BASE_HEIGHT, BASE_WIDTH, Point, Rect, ResolutionProfile
+
+DEFAULT_WINDOW_KEYWORDS = ("白银之城", "Silver Palace", "SilverPalace")
+DEFAULT_PROCESS_KEYWORDS = ("silverpalace", "silver_palace", "baiyin")
+
+if sys.platform == "win32":
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+@dataclass
+class WindowInfo:
+    hwnd: int
+    title: str
+    process_name: str
+    pid: int
+    client_left: int
+    client_top: int
+    client_width: int
+    client_height: int
+    is_foreground: bool
+
+
+KEY_VK_MAP: dict[str, int] = {
+    "a": 0x41, "b": 0x42, "c": 0x43, "d": 0x44, "e": 0x45, "f": 0x46,
+    "g": 0x47, "h": 0x48, "i": 0x49, "j": 0x4A, "k": 0x4B, "l": 0x4C,
+    "m": 0x4D, "n": 0x4E, "o": 0x4F, "p": 0x50, "q": 0x51, "r": 0x52,
+    "s": 0x53, "t": 0x54, "u": 0x55, "v": 0x56, "w": 0x57, "x": 0x58,
+    "y": 0x59, "z": 0x5A,
+    "0": 0x30, "1": 0x31, "2": 0x32, "3": 0x33, "4": 0x34,
+    "5": 0x35, "6": 0x36, "7": 0x37, "8": 0x38, "9": 0x39,
+    "esc": 0x1B, "escape": 0x1B, "tab": 0x09, "enter": 0x0D, "return": 0x0D,
+    "space": 0x20, "shift": 0x10, "lshift": 0xA0, "ctrl": 0x11, "alt": 0x12,
+    "f1": 0x70, "f2": 0x71, "f3": 0x72, "f4": 0x73, "f5": 0x74,
+    "f6": 0x75, "f7": 0x76, "f8": 0x77, "f9": 0x78, "f10": 0x79,
+    "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
+}
+
+
+class GameController(ABC):
+    """Abstract interface implemented by Win32GameController and MockGameController."""
+
+    @abstractmethod
+    def get_window_info(self) -> WindowInfo | None:
+        ...
+
+    @abstractmethod
+    def get_resolution_profile(self) -> ResolutionProfile:
+        ...
+
+    @abstractmethod
+    def capture(self) -> np.ndarray:
+        """Capture game client area as BGR uint8 ndarray (normalized to 1080p if needed)."""
+        ...
+
+    @abstractmethod
+    def click(self, pt: Point, button: str = "left", hold_sec: float = 0.05) -> None:
+        ...
+
+    @abstractmethod
+    def click_rect(self, rect: Rect, button: str = "left", hold_sec: float = 0.05) -> None:
+        ...
+
+    @abstractmethod
+    def drag(self, start: Point, end: Point, duration_sec: float = 0.35) -> None:
+        ...
+
+    @abstractmethod
+    def key_press(self, key: str, hold_sec: float = 0.06) -> None:
+        ...
+
+    @abstractmethod
+    def mouse_wheel(self, delta: int, pt: Point | None = None) -> None:
+        ...
+
+    def is_admin(self) -> bool:
+        if sys.platform != "win32":
+            return False
+        try:
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return False
+
+
+@dataclass
+class RecordedAction:
+    kind: str
+    payload: dict
+    timestamp: float = field(default_factory=time.time)
+
+
+class MockGameController(GameController):
+    """Offline mock controller for dry-runs, combat simulation, and unit tests."""
+
+    def __init__(
+        self,
+        width: int = BASE_WIDTH,
+        height: int = BASE_HEIGHT,
+        auto_scale: bool = True,
+    ) -> None:
+        self._profile = ResolutionProfile(width=width, height=height, auto_scale=auto_scale)
+        self.actions: list[RecordedAction] = []
+        self._frame = np.zeros((BASE_HEIGHT, BASE_WIDTH, 3), dtype=np.uint8)
+
+    def set_frame(self, frame: np.ndarray) -> None:
+        self._frame = frame
+
+    def get_window_info(self) -> WindowInfo | None:
+        return WindowInfo(
+            hwnd=0x1080,
+            title="白银之城 (Mock)",
+            process_name="SilverPalace.exe",
+            pid=9999,
+            client_left=0,
+            client_top=0,
+            client_width=self._profile.width,
+            client_height=self._profile.height,
+            is_foreground=True,
+        )
+
+    def get_resolution_profile(self) -> ResolutionProfile:
+        return self._profile
+
+    def capture(self) -> np.ndarray:
+        return self._frame.copy()
+
+    def click(self, pt: Point, button: str = "left", hold_sec: float = 0.05) -> None:
+        client_pt = self._profile.to_client_point(pt)
+        self.actions.append(
+            RecordedAction("click", {"x": client_pt.x, "y": client_pt.y, "button": button, "hold": hold_sec})
+        )
+
+    def click_rect(self, rect: Rect, button: str = "left", hold_sec: float = 0.05) -> None:
+        self.click(rect.center, button=button, hold_sec=hold_sec)
+
+    def drag(self, start: Point, end: Point, duration_sec: float = 0.35) -> None:
+        p1 = self._profile.to_client_point(start)
+        p2 = self._profile.to_client_point(end)
+        self.actions.append(
+            RecordedAction("drag", {"x1": p1.x, "y1": p1.y, "x2": p2.x, "y2": p2.y, "duration": duration_sec})
+        )
+
+    def key_press(self, key: str, hold_sec: float = 0.06) -> None:
+        self.actions.append(RecordedAction("key_press", {"key": key.lower(), "hold": hold_sec}))
+
+    def mouse_wheel(self, delta: int, pt: Point | None = None) -> None:
+        payload = {"delta": delta}
+        if pt is not None:
+            cp = self._profile.to_client_point(pt)
+            payload.update({"x": cp.x, "y": cp.y})
+        self.actions.append(RecordedAction("mouse_wheel", payload))
+
+
+class Win32GameController(GameController):
+    """Windows non-invasive BitBlt/PrintWindow capture + foreground SendInput controller."""
+
+    def __init__(
+        self,
+        window_keywords: tuple[str, ...] = DEFAULT_WINDOW_KEYWORDS,
+        process_keywords: tuple[str, ...] = DEFAULT_PROCESS_KEYWORDS,
+        auto_scale: bool = True,
+        require_foreground: bool = True,
+    ) -> None:
+        self.window_keywords = tuple(k.lower() for k in window_keywords)
+        self.process_keywords = tuple(k.lower() for k in process_keywords)
+        self.auto_scale = auto_scale
+        self.require_foreground = require_foreground
+        self._cached_hwnd: int = 0
+
+    def _get_process_name(self, pid: int) -> str:
+        try:
+            import psutil
+
+            return psutil.Process(pid).name()
+        except Exception:
+            return ""
+
+    def list_candidate_windows(self) -> list[WindowInfo]:
+        if sys.platform != "win32":
+            return []
+        user32 = ctypes.windll.user32
+        fg_hwnd = int(user32.GetForegroundWindow())
+        results: list[WindowInfo] = []
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG), ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+
+        class POINT(ctypes.Structure):
+            _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def enum_cb(hwnd, _lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            buf = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, buf, 256)
+            title = buf.value.strip()
+            if not title:
+                return True
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            proc_name = self._get_process_name(int(pid.value))
+            tl = title.lower()
+            pl = proc_name.lower()
+            if any(k in tl for k in self.window_keywords) or any(k in pl for k in self.process_keywords):
+                crect = RECT()
+                if not user32.GetClientRect(hwnd, ctypes.byref(crect)):
+                    return True
+                cw = int(crect.right - crect.left)
+                ch = int(crect.bottom - crect.top)
+                if cw <= 0 or ch <= 0:
+                    return True
+                pt = POINT(0, 0)
+                user32.ClientToScreen(hwnd, ctypes.byref(pt))
+                results.append(
+                    WindowInfo(
+                        hwnd=int(hwnd),
+                        title=title,
+                        process_name=proc_name,
+                        pid=int(pid.value),
+                        client_left=int(pt.x),
+                        client_top=int(pt.y),
+                        client_width=cw,
+                        client_height=ch,
+                        is_foreground=(int(hwnd) == fg_hwnd),
+                    )
+                )
+            return True
+
+        user32.EnumWindows(enum_cb, 0)
+        return results
+
+    def get_window_info(self) -> WindowInfo | None:
+        windows = self.list_candidate_windows()
+        if not windows:
+            self._cached_hwnd = 0
+            return None
+        # Prefer the largest visible window (avoids small launcher/tray windows).
+        windows.sort(key=lambda w: w.client_width * w.client_height, reverse=True)
+        chosen = windows[0]
+        self._cached_hwnd = chosen.hwnd
+        return chosen
+
+    def get_resolution_profile(self) -> ResolutionProfile:
+        info = self.get_window_info()
+        if info is None:
+            return ResolutionProfile(width=BASE_WIDTH, height=BASE_HEIGHT, auto_scale=self.auto_scale)
+        return ResolutionProfile(
+            width=info.client_width,
+            height=info.client_height,
+            auto_scale=self.auto_scale,
+        )
+
+    def _capture_raw(self, info: WindowInfo, use_print_window: bool = False) -> np.ndarray:
+        if sys.platform != "win32":
+            raise RuntimeError("Win32 capture is only supported on Windows.")
+        import cv2
+
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+        w, h = info.client_width, info.client_height
+
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [
+                ("biSize", wintypes.DWORD),
+                ("biWidth", wintypes.LONG),
+                ("biHeight", wintypes.LONG),
+                ("biPlanes", wintypes.WORD),
+                ("biBitCount", wintypes.WORD),
+                ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD),
+                ("biXPelsPerMeter", wintypes.LONG),
+                ("biYPelsPerMeter", wintypes.LONG),
+                ("biClrUsed", wintypes.DWORD),
+                ("biClrImportant", wintypes.DWORD),
+            ]
+
+        class BITMAPINFO(ctypes.Structure):
+            _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
+
+        hdc_src = user32.GetDC(info.hwnd if use_print_window else 0)
+        hdc_mem = gdi32.CreateCompatibleDC(hdc_src)
+        hbmp = gdi32.CreateCompatibleBitmap(hdc_src, w, h)
+        old_obj = gdi32.SelectObject(hdc_mem, hbmp)
+        try:
+            if use_print_window:
+                # PW_CLIENTONLY (0x1) | PW_RENDERFULLCONTENT (0x2)
+                user32.PrintWindow(info.hwnd, hdc_mem, 0x00000003)
+            else:
+                gdi32.BitBlt(hdc_mem, 0, 0, w, h, hdc_src, info.client_left, info.client_top, 0x00CC0020)
+
+            bmi = BITMAPINFO()
+            bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+            bmi.bmiHeader.biWidth = w
+            bmi.bmiHeader.biHeight = -h  # top-down
+            bmi.bmiHeader.biPlanes = 1
+            bmi.bmiHeader.biBitCount = 32
+            bmi.bmiHeader.biCompression = 0
+
+            buf = np.empty((h, w, 4), dtype=np.uint8)
+            gdi32.GetDIBits(hdc_mem, hbmp, 0, h, buf.ctypes.data, ctypes.byref(bmi), 0)
+            bgr = buf[:, :, :3].copy()
+        finally:
+            gdi32.SelectObject(hdc_mem, old_obj)
+            gdi32.DeleteObject(hbmp)
+            gdi32.DeleteDC(hdc_mem)
+            user32.ReleaseDC(info.hwnd if use_print_window else 0, hdc_src)
+
+        if (w, h) != (BASE_WIDTH, BASE_HEIGHT) and self.auto_scale:
+            bgr = cv2.resize(bgr, (BASE_WIDTH, BASE_HEIGHT), interpolation=cv2.INTER_AREA)
+        return bgr
+
+    def capture(self) -> np.ndarray:
+        info = self.get_window_info()
+        if info is None:
+            raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
+        frame = self._capture_raw(info, use_print_window=False)
+        if float(frame.mean()) < 1.0:
+            # Fallback to PrintWindow when BitBlt returns a black DirectX/UE5 surface.
+            fallback = self._capture_raw(info, use_print_window=True)
+            if float(fallback.mean()) > float(frame.mean()):
+                return fallback
+        return frame
+
+    def _ensure_foreground(self) -> WindowInfo:
+        info = self.get_window_info()
+        if info is None:
+            raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
+        if self.require_foreground and not info.is_foreground:
+            raise RuntimeError(f"ERR:GAME_NOT_FOREGROUND (window='{info.title}')")
+        return info
+
+    def _move_cursor_physical(self, screen_x: int, screen_y: int) -> None:
+        ctypes.windll.user32.SetCursorPos(int(screen_x), int(screen_y))
+
+    def click(self, pt: Point, button: str = "left", hold_sec: float = 0.05) -> None:
+        if sys.platform != "win32":
+            return
+        info = self._ensure_foreground()
+        profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
+        cp = profile.to_client_point(pt)
+        self._move_cursor_physical(info.client_left + cp.x, info.client_top + cp.y)
+        time.sleep(0.015)
+
+        user32 = ctypes.windll.user32
+        down_flag = 0x0002 if button == "left" else 0x0008
+        up_flag = 0x0004 if button == "left" else 0x0010
+        user32.mouse_event(down_flag, 0, 0, 0, 0)
+        time.sleep(max(0.01, hold_sec))
+        user32.mouse_event(up_flag, 0, 0, 0, 0)
+
+    def click_rect(self, rect: Rect, button: str = "left", hold_sec: float = 0.05) -> None:
+        self.click(rect.center, button=button, hold_sec=hold_sec)
+
+    def drag(self, start: Point, end: Point, duration_sec: float = 0.35) -> None:
+        if sys.platform != "win32":
+            return
+        info = self._ensure_foreground()
+        profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
+        p1 = profile.to_client_point(start)
+        p2 = profile.to_client_point(end)
+        user32 = ctypes.windll.user32
+
+        self._move_cursor_physical(info.client_left + p1.x, info.client_top + p1.y)
+        time.sleep(0.02)
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        steps = max(4, int(duration_sec / 0.02))
+        for i in range(1, steps + 1):
+            t = i / steps
+            x = round(info.client_left + p1.x + (p2.x - p1.x) * t)
+            y = round(info.client_top + p1.y + (p2.y - p1.y) * t)
+            self._move_cursor_physical(x, y)
+            time.sleep(duration_sec / steps)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+
+    def key_press(self, key: str, hold_sec: float = 0.06) -> None:
+        if sys.platform != "win32":
+            return
+        k = key.lower()
+        if k in ("lmb", "mouse_left"):
+            info = self._ensure_foreground()
+            _ = info
+            ctypes.windll.user32.mouse_event(0x0002, 0, 0, 0, 0)
+            time.sleep(max(0.01, hold_sec))
+            ctypes.windll.user32.mouse_event(0x0004, 0, 0, 0, 0)
+            return
+        if k in ("rmb", "mouse_right"):
+            self._ensure_foreground()
+            ctypes.windll.user32.mouse_event(0x0008, 0, 0, 0, 0)
+            time.sleep(max(0.01, hold_sec))
+            ctypes.windll.user32.mouse_event(0x0010, 0, 0, 0, 0)
+            return
+
+        vk = KEY_VK_MAP.get(k)
+        if vk is None:
+            raise ValueError(f"Unsupported key: {key}")
+        self._ensure_foreground()
+        user32 = ctypes.windll.user32
+        scan = user32.MapVirtualKeyW(vk, 0)
+        user32.keybd_event(vk, scan, 0, 0)
+        time.sleep(max(0.015, hold_sec))
+        user32.keybd_event(vk, scan, 0x0002, 0)
+
+    def mouse_wheel(self, delta: int, pt: Point | None = None) -> None:
+        if sys.platform != "win32":
+            return
+        info = self._ensure_foreground()
+        if pt is not None:
+            profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
+            cp = profile.to_client_point(pt)
+            self._move_cursor_physical(info.client_left + cp.x, info.client_top + cp.y)
+            time.sleep(0.01)
+        ctypes.windll.user32.mouse_event(0x0800, 0, 0, int(delta), 0)

@@ -1,0 +1,79 @@
+team_id: burn_break_afu
+name: 平民燃烧破盾队（阿芙滑铲流）
+author: 社区开荒配队参考
+source_notes: 阿芙（主C/燃烧破盾）+ 主角（副C补轴）+ 馨西亚二世（登场蓄力增伤聚怪）+ 生存位。
+members:
+  - afu
+  - detective
+  - cynthia_ii
+  - sustain_generic
+tick_interval_sec: 0.12
+opener:
+  - op: switch
+    target: sustain_generic
+    comment: 生存位开盾保底
+  - op: skill
+    comment: 施放护盾/生存战技
+  - op: switch
+    target: cynthia_ii
+    comment: 切馨西亚二世上全队增伤与聚怪
+  - op: heavy
+    comment: 登场蓄力触发全队总伤加成
+  - op: skill
+    comment: 馨西亚二世战技增伤
+  - op: ultimate
+    comment: 绝技聚怪
+  - op: switch
+    target: afu
+    comment: 切主C阿芙进场打爆发
+loop:
+  - op: attack
+    repeat: 2
+    interval_sec: 0.14
+    comment: 阿芙平A起手挂燃烧
+  - op: skill
+    comment: 战技切换爆发喷射
+  - op: dodge
+    comment: 滑铲取消后摇（A-E-闪）
+  - op: attack
+    repeat: 4
+    interval_sec: 0.13
+    comment: 爆发窗口持续喷射输出
+  - op: ultimate
+    comment: 绝技就绪则直接施放
+  - op: switch
+    target: detective
+    comment: 切主角填补技能真空期
+  - op: skill
+    comment: 主角武器切换压制
+  - op: attack
+    repeat: 3
+    interval_sec: 0.14
+    comment: 主角普攻补伤与回能
+  - op: switch
+    target: cynthia_ii
+    comment: 补馨西亚二世增伤/聚怪
+  - op: heavy
+    comment: 刷新登场蓄力增伤
+  - op: skill
+    comment: 刷新团队Buff
+  - op: switch
+    target: afu
+    comment: 回到阿芙进入下一轮燃烧爆发
+reactive_rules:
+  - name: 闪光化解反击
+    trigger: parry_flash
+    cooldown_sec: 1.5
+    actions:
+      - op: parry
+        comment: 检测到敌方攻击提示立即化解/格挡
+      - op: attack
+        repeat: 2
+        interval_sec: 0.12
+        comment: 化解后接反击连段
+  - name: 破盾处决终结
+    trigger: execution_prompt
+    cooldown_sec: 2.5
+    actions:
+      - op: execute
+        comment: 触发处决终结技

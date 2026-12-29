@@ -1,0 +1,31 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Runtime local data & user secrets
+config/0*/
+config/local*.yml
+config/local*.yaml
+cache/
+logs/
+*.log
+.debug/
+
+# Screenshots & calibration dumps
+captures/
+*.png
+*.jpg
+*.jpeg
+!docs/**/*.png
+!assets/templates/**/*.png
+
+# IDE
+.vscode/
+.idea/

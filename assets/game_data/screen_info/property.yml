@@ -1,0 +1,36 @@
+screen_id: property
+screen_name: 房产经营
+pc_alt: false
+area_list:
+  - area_name: 房产界面标题
+    id_mark: true
+    pc_rect: [70, 35, 340, 105]
+    text: 房产
+    lcs_percent: 0.6
+    calibrated: false
+  - area_name: 一键收取收益
+    id_mark: false
+    pc_rect: [1540, 920, 1840, 1010]
+    text: 一键领取
+    calibrated: false
+  - area_name: 派驻管理页签
+    id_mark: false
+    pc_rect: [340, 120, 560, 190]
+    text: 派驻
+    calibrated: false
+  - area_name: 一键派驻
+    id_mark: false
+    pc_rect: [1540, 810, 1840, 895]
+    text: 一键派驻
+    calibrated: false
+  - area_name: 确认弹窗
+    id_mark: false
+    pc_rect: [820, 820, 1100, 910]
+    text: 确认
+    calibrated: false
+  - area_name: 返回主菜单
+    id_mark: false
+    pc_rect: [40, 35, 130, 105]
+    key_shortcut: esc
+    goto_list: [main_menu]
+    calibrated: false

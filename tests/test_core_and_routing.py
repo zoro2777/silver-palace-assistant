@@ -1,0 +1,37 @@
+"""Tests for 1080p baseline geometry & multi-resolution scaling + YAML screen router."""
+
+from pathlib import Path
+
+from sp_assistant.core.context import find_project_root
+from sp_assistant.core.resolution import Point, Rect, ResolutionProfile
+from sp_assistant.core.screen import ScreenRegistry
+
+
+def test_resolution_scaling_1080p_and_1440p_and_720p():
+    p1080 = ResolutionProfile(1920, 1080)
+    assert p1080.is_native_1080p
+    assert p1080.to_client_point(Point(960, 540)) == Point(960, 540)
+
+    p1440 = ResolutionProfile(2560, 1440)
+    assert not p1440.is_native_1080p
+    assert p1440.to_client_point(Point(960, 540)) == Point(1280, 720)
+    assert p1440.to_logical_point(Point(1280, 720)) == Point(960, 540)
+
+    p720 = ResolutionProfile(1280, 720)
+    scaled_rect = p720.to_client_rect(Rect(192, 108, 1920, 1080))
+    assert scaled_rect == Rect(128, 72, 1280, 720)
+
+
+def test_screen_registry_loads_and_routes_bfs():
+    root: Path = find_project_root()
+    reg = ScreenRegistry(root / "assets" / "game_data" / "screen_info")
+    assert len(reg.screens) >= 11
+
+    route_prop = reg.find_route("world", "property")
+    assert [s.to_screen for s in route_prop] == ["main_menu", "property"]
+
+    route_shop = reg.find_route("acquaintances", "gift_shop")
+    assert [s.to_screen for s in route_shop] == ["main_menu", "gift_shop"]
+
+    route_direct = reg.find_route("world", "stamina_domains")
+    assert [s.to_screen for s in route_direct] == ["stamina_domains"]

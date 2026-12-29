@@ -1,0 +1,51 @@
+screen_id: hilbert_hotel
+screen_name: 希尔伯特旅馆
+pc_alt: false
+area_list:
+  - area_name: 旅馆主标题
+    id_mark: true
+    pc_rect: [70, 35, 420, 105]
+    text: 希尔伯特旅馆
+    calibrated: false
+  - area_name: 开始或继续探索按钮
+    id_mark: false
+    pc_rect: [1500, 920, 1840, 1015]
+    text: 开始探索
+    calibrated: false
+  - area_name: 编队确认出发按钮
+    id_mark: false
+    pc_rect: [1500, 920, 1840, 1015]
+    text: 出发
+    goto_list: [battle]
+    calibrated: false
+  - area_name: 房间节点1
+    id_mark: false
+    pc_rect: [520, 420, 760, 660]
+    text: ""
+    calibrated: false
+  - area_name: 祝福催化剂选项区
+    id_mark: false
+    pc_rect: [260, 260, 1660, 780]
+    text: ""
+    calibrated: false
+  - area_name: 确认选择催化剂
+    id_mark: false
+    pc_rect: [810, 860, 1110, 950]
+    text: 确认选择
+    calibrated: false
+  - area_name: 快速结算退房按钮
+    id_mark: false
+    pc_rect: [1520, 800, 1840, 890]
+    text: 结算退出
+    calibrated: false
+  - area_name: 领取周常积分奖励
+    id_mark: false
+    pc_rect: [1220, 920, 1480, 1010]
+    text: 积分奖励
+    calibrated: false
+  - area_name: 返回主菜单
+    id_mark: false
+    pc_rect: [40, 35, 130, 105]
+    key_shortcut: esc
+    goto_list: [main_menu]
+    calibrated: false

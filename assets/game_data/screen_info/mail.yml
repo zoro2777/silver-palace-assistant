@@ -1,0 +1,25 @@
+screen_id: mail
+screen_name: 邮件系统
+pc_alt: false
+area_list:
+  - area_name: 邮件界面标题
+    id_mark: true
+    pc_rect: [70, 35, 280, 105]
+    text: 邮件
+    calibrated: false
+  - area_name: 一键领取全部邮件
+    id_mark: false
+    pc_rect: [120, 930, 440, 1010]
+    text: 全部领取
+    calibrated: false
+  - area_name: 确认弹窗
+    id_mark: false
+    pc_rect: [820, 820, 1100, 910]
+    text: 确认
+    calibrated: false
+  - area_name: 返回主菜单
+    id_mark: false
+    pc_rect: [40, 35, 130, 105]
+    key_shortcut: esc
+    goto_list: [main_menu]
+    calibrated: false

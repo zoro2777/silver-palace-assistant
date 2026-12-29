@@ -1,0 +1,25 @@
+screen_id: agenda_daily
+screen_name: 城中漫游活跃度
+pc_alt: false
+area_list:
+  - area_name: 活跃度界面标题
+    id_mark: true
+    pc_rect: [70, 35, 380, 105]
+    text: 城中漫游
+    calibrated: false
+  - area_name: 一键领取活跃度
+    id_mark: false
+    pc_rect: [1540, 920, 1840, 1010]
+    text: 一键领取
+    calibrated: false
+  - area_name: 里程碑宝箱区
+    id_mark: false
+    pc_rect: [420, 180, 1740, 310]
+    text: ""
+    calibrated: false
+  - area_name: 返回主菜单
+    id_mark: false
+    pc_rect: [40, 35, 130, 105]
+    key_shortcut: esc
+    goto_list: [main_menu]
+    calibrated: false

@@ -1,0 +1,38 @@
+character_id: red_rose
+name: 红蔷薇
+role: sub_dps
+reactor_element: pierce
+rarity: 5
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+heavy_attack:
+  key: lmb
+  hold_sec: 0.40
+skill:
+  key: e
+  cooldown_sec: 6.5
+  hold_sec: 0.08
+  description: 位移穿刺并施加无视防御/暴伤增益
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 玫瑰领域爆发
+dodge:
+  key: shift
+  cooldown_sec: 0.55
+  description: 完美闪避生成玫瑰触发暴伤拐
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+execution:
+  key: f
+  cooldown_sec: 2.0
+growth_domains:
+  - ascension_silver_domain
+  - skill_domain
+favorite_gifts:
+  - velvet_rose_brooch
+  - victorian_tea_set
+community_notes: 副C兼暴伤/减防拐，常与灰姑娘和馨西亚二世组高配爆发队。

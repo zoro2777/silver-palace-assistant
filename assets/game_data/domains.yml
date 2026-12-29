@@ -1,0 +1,50 @@
+domains:
+  - domain_id: exp_domain
+    name: 侦探历练·角色经验本
+    category: exp
+    stamina_cost_1x: 20
+    stamina_cost_2x: 40
+    screen_tab_text: 角色经验
+    description: 产出角色升级经验材料
+  - domain_id: ascension_fire_domain
+    name: 反应釜试炼·燃烧突破本
+    category: ascension
+    stamina_cost_1x: 20
+    stamina_cost_2x: 40
+    screen_tab_text: 燃烧突破
+    description: 产出阿芙等火/燃烧属性角色突破材料
+  - domain_id: ascension_silver_domain
+    name: 液态白银·高阶突破本
+    category: ascension
+    stamina_cost_1x: 20
+    stamina_cost_2x: 40
+    screen_tab_text: 白银突破
+    description: 产出灰姑娘/主角等核心角色突破材料
+  - domain_id: skill_domain
+    name: 档案研习·技能升级本
+    category: skill
+    stamina_cost_1x: 20
+    stamina_cost_2x: 40
+    screen_tab_text: 技能素材
+    description: 产出角色战技/绝技/奇袭升级素材
+  - domain_id: motivation_domain
+    name: 武器工坊·动机卡强化本
+    category: motivation_card
+    stamina_cost_1x: 20
+    stamina_cost_2x: 40
+    screen_tab_text: 动机卡
+    description: 产出专武/动机卡突破与强化材料
+  - domain_id: revelation_domain
+    name: 行装秘境·启示装备本
+    category: revelation
+    stamina_cost_1x: 30
+    stamina_cost_2x: 60
+    screen_tab_text: 启示装备
+    description: 产出角色圣遗物/行装启示套装
+  - domain_id: currency_domain
+    name: 贸易护航·白银币本
+    category: currency
+    stamina_cost_1x: 20
+    stamina_cost_2x: 40
+    screen_tab_text: 白银币
+    description: 产出通用强化货币与商店资金

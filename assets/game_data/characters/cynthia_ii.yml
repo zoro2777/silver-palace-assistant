@@ -1,0 +1,37 @@
+character_id: cynthia_ii
+name: 馨西亚二世
+role: support
+reactor_element: support
+rarity: 5
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+heavy_attack:
+  key: lmb
+  hold_sec: 0.55
+  description: 登场蓄力为全队提供高额总伤害加成
+skill:
+  key: e
+  cooldown_sec: 8.0
+  hold_sec: 0.08
+  description: 团队增伤与增益刷新
+ultimate:
+  key: q
+  cooldown_sec: 16.0
+  hold_sec: 0.08
+  description: 强力聚怪 + 甜度全队增伤
+dodge:
+  key: shift
+  cooldown_sec: 0.65
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+execution:
+  key: f
+  cooldown_sec: 2.0
+growth_domains:
+  - exp_domain
+  - skill_domain
+favorite_gifts:
+  - victorian_tea_set
+community_notes: 百搭通用增伤与聚怪核心，起手登场蓄力+E/Q后立即切主C爆发。

@@ -1,0 +1,40 @@
+screen_id: acquaintances
+screen_name: 伙伴好感与送礼
+pc_alt: false
+area_list:
+  - area_name: 伙伴界面标题
+    id_mark: true
+    pc_rect: [70, 35, 360, 105]
+    text: 伙伴
+    calibrated: false
+  - area_name: 角色列表区域
+    id_mark: false
+    pc_rect: [60, 140, 420, 980]
+    text: ""
+    calibrated: false
+  - area_name: 赠礼页签
+    id_mark: false
+    pc_rect: [1520, 150, 1820, 220]
+    text: 赠礼
+    calibrated: false
+  - area_name: 礼物选择区域
+    id_mark: false
+    pc_rect: [1180, 260, 1840, 820]
+    text: ""
+    calibrated: false
+  - area_name: 礼物库存数字区域
+    id_mark: false
+    pc_rect: [1480, 825, 1660, 880]
+    text: ""
+    calibrated: false
+  - area_name: 赠送按钮
+    id_mark: false
+    pc_rect: [1520, 910, 1840, 1000]
+    text: 赠送
+    calibrated: false
+  - area_name: 返回主菜单
+    id_mark: false
+    pc_rect: [40, 35, 130, 105]
+    key_shortcut: esc
+    goto_list: [main_menu]
+    calibrated: false

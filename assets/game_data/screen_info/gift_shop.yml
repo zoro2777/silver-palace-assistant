@@ -1,0 +1,35 @@
+screen_id: gift_shop
+screen_name: 礼仪与杂货商店
+pc_alt: false
+area_list:
+  - area_name: 商店界面标题
+    id_mark: true
+    pc_rect: [70, 35, 340, 105]
+    text: 商店
+    calibrated: false
+  - area_name: 礼仪杂货页签
+    id_mark: false
+    pc_rect: [80, 280, 360, 370]
+    text: 礼仪杂货
+    calibrated: false
+  - area_name: 商品货架区
+    id_mark: false
+    pc_rect: [400, 160, 1840, 960]
+    text: ""
+    calibrated: false
+  - area_name: 数量加号按钮
+    id_mark: false
+    pc_rect: [1120, 620, 1200, 690]
+    text: "+"
+    calibrated: false
+  - area_name: 确认购买按钮
+    id_mark: false
+    pc_rect: [960, 760, 1260, 850]
+    text: 购买
+    calibrated: false
+  - area_name: 返回主菜单
+    id_mark: false
+    pc_rect: [40, 35, 130, 105]
+    key_shortcut: esc
+    goto_list: [main_menu]
+    calibrated: false

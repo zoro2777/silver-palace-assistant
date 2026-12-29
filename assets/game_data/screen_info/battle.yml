@@ -1,0 +1,32 @@
+screen_id: battle
+screen_name: 实时战斗画面
+pc_alt: false
+area_list:
+  - area_name: 战斗胜利结算标题
+    id_mark: false
+    pc_rect: [720, 120, 1200, 240]
+    text: 挑战成功
+    calibrated: false
+  - area_name: 战斗失败标题
+    id_mark: false
+    pc_rect: [720, 120, 1200, 240]
+    text: 挑战失败
+    calibrated: false
+  - area_name: 领奖交互提示
+    id_mark: false
+    pc_rect: [1120, 500, 1460, 620]
+    text: 领取奖励
+    key_shortcut: f
+    calibrated: false
+  - area_name: 反应釜与技能栏区
+    id_mark: true
+    pc_rect: [1380, 860, 1890, 1055]
+    text: ""
+    template_path: battle/skill_bar_anchor.png
+    calibrated: false
+  - area_name: 返回副本结算
+    id_mark: false
+    pc_rect: [580, 910, 880, 995]
+    text: 返回
+    goto_list: [stamina_domains, hilbert_hotel]
+    calibrated: false

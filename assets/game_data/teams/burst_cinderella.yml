@@ -1,0 +1,77 @@
+team_id: burst_cinderella
+name: 灰姑娘高配爆发队（灰姑娘+红蔷薇+馨西亚二世）
+author: 社区高配配队参考
+source_notes: 红蔷薇闪避叠玫瑰暴伤减防 -> 馨西亚二世聚怪增伤 -> 灰姑娘进场爆发清场。
+members:
+  - cinderella
+  - red_rose
+  - cynthia_ii
+  - sustain_generic
+tick_interval_sec: 0.12
+opener:
+  - op: switch
+    target: sustain_generic
+    comment: 生存位挂盾防打断
+  - op: skill
+    comment: 生存技起手
+  - op: switch
+    target: red_rose
+    comment: 红蔷薇进场挂减防/暴伤
+  - op: dodge
+    comment: 闪避触发玫瑰被动
+  - op: skill
+    comment: 红蔷薇位移穿刺增伤
+  - op: switch
+    target: cynthia_ii
+    comment: 馨西亚二世聚怪+甜度增伤
+  - op: heavy
+    comment: 登场蓄力增伤
+  - op: ultimate
+    comment: 聚怪绝技
+  - op: switch
+    target: cinderella
+    comment: 灰姑娘进场吃满拐爆发
+loop:
+  - op: skill
+    comment: 灰姑娘核心战技爆发
+  - op: ultimate
+    comment: 灰姑娘绝技倾泻
+  - op: attack
+    repeat: 4
+    interval_sec: 0.13
+    comment: 轻击连段攒资源
+  - op: heavy
+    comment: 重击收尾
+  - op: switch
+    target: red_rose
+    comment: 切红蔷薇刷新暴伤与减防
+  - op: skill
+    comment: 红蔷薇战技
+  - op: ultimate
+    comment: 红蔷薇绝技补爆发
+  - op: switch
+    target: cynthia_ii
+    comment: 切馨西亚二世补增伤与聚怪
+  - op: heavy
+    comment: 蓄力补Buff
+  - op: skill
+    comment: 战技补Buff
+  - op: switch
+    target: cinderella
+    comment: 切回灰姑娘循环输出
+reactive_rules:
+  - name: 高速化解
+    trigger: parry_flash
+    cooldown_sec: 1.5
+    actions:
+      - op: parry
+        comment: 触发完美化解
+      - op: attack
+        repeat: 2
+        interval_sec: 0.12
+  - name: 处决收割
+    trigger: execution_prompt
+    cooldown_sec: 2.5
+    actions:
+      - op: execute
+        comment: 施放处决
