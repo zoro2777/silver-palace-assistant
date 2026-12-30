@@ -124,7 +124,7 @@ def test_auto_squad_synthesis_and_simulation():
     op = AutoBattleOperator(ctx, repo, team_id="auto")
     summary = op.simulate(max_seconds=12.0, mock_cues={2.0: "parry_flash", 5.0: "low_hp"})
     assert summary.total_inputs >= 8
-    assert any("闪光化解" in k for k in summary.reactive_triggers)
+    assert any("谐振" in k or "闪光化解" in k for k in summary.reactive_triggers)
     assert any("低血量" in k for k in summary.reactive_triggers)
 
 

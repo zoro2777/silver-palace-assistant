@@ -156,6 +156,7 @@ class ReactiveRule(BaseModel):
     name: str
     trigger: Literal[
         "parry_flash",
+        "red_flash",
         "execution_prompt",
         "low_hp",
         "reactor_ready",

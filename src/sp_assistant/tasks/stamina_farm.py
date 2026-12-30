@@ -254,7 +254,7 @@ class StaminaFarmTask(Operation):
                 battle_op.run_live(
                     max_seconds=160.0,
                     is_victory_fn=_is_victory,
-                    vision_interval_sec=0.65,
+                    vision_interval_sec=0.28,
                 )
                 self.ctx.sleep(1.8)
                 opened = self._approach_and_open_reward_beacon()
@@ -380,7 +380,11 @@ class StaminaFarmTask(Operation):
         return None, 0.0
 
     def _approach_and_open_reward_beacon(self) -> bool:
-        """Strictly pan camera IN PLACE to locate & center the reward beacon FIRST, then walk straight to it."""
+        """BetterGI-style 3-stage homing:
+        1) Rotate camera IN PLACE (360°) to locate & roughly face the reward beacon.
+        2) Strafe left/right (A/D) to physically align the beacon to dead-center.
+        3) Walk straight forward (W), press F, and verify the reward modal opens.
+        """
         prompt_area = self.ctx.screen_registry.get_area("battle", "领奖交互提示")
 
         def _has_prompt(safe_img) -> bool:
@@ -388,58 +392,85 @@ class StaminaFarmTask(Operation):
             txt = " ".join(t for t, _, _ in hits)
             return any(k in txt for k in ("领取", "奖励", "开启", "交互", "互动"))
 
-        def _center_beacon_in_place(tol_px: int = 65, max_turns: int = 6) -> tuple[Point | None, float, bool]:
-            """Fine-aim camera onto the visible beacon IN PLACE (never pressing W while turning)."""
+        def _center_camera_in_place(tol_px: int = 95, max_turns: int = 5) -> tuple[Point | None, float]:
+            """Rotate camera IN PLACE (fast HSV only, zero OCR!) to face the beacon."""
             last_pt: Point | None = None
             last_score = 0.0
             for _ in range(max_turns):
                 if self.ctx.should_stop():
-                    return None, 0.0, False
+                    return None, 0.0
                 safe_img = mask_uid_region(self.ctx.controller.capture())
-                if self._is_reward_modal_open() or _has_prompt(safe_img):
-                    return last_pt, last_score, True
                 b_pt, b_score = self._find_reward_beacon_center(safe_img)
                 if b_pt is None:
-                    return None, 0.0, False
+                    return last_pt, last_score
                 last_pt, last_score = b_pt, b_score
                 err_x = b_pt.x - 960
                 if abs(err_x) <= tol_px:
-                    return b_pt, b_score, False
+                    return b_pt, b_score
                 turn_dx = max(-1500, min(1500, int(err_x * 2.6)))
                 self.ctx.controller.move_mouse_relative(dx=turn_dx, dy=0, steps=6)
-                self.ctx.sleep(0.16)
-            return last_pt, last_score, False
+                self.ctx.sleep(0.14)
+            return last_pt, last_score
+
+        def _strafe_center_beacon(tol_px: int = 60, max_steps: int = 3) -> tuple[Point | None, float]:
+            """BetterGI-style lateral A/D alignment (fast HSV, zero OCR!), falling back to 1 camera nudge if needed."""
+            last_pt: Point | None = None
+            last_score = 0.0
+            prev_abs_err: int | None = None
+            for _ in range(max_steps):
+                if self.ctx.should_stop():
+                    return None, 0.0
+                safe_img = mask_uid_region(self.ctx.controller.capture())
+                b_pt, b_score = self._find_reward_beacon_center(safe_img)
+                if b_pt is None:
+                    return last_pt, last_score
+                last_pt, last_score = b_pt, b_score
+                err_x = b_pt.x - 960
+                if abs(err_x) <= tol_px:
+                    return b_pt, b_score
+                if abs(err_x) > 220 or (prev_abs_err is not None and abs(err_x) >= prev_abs_err - 10):
+                    # Camera finish if target is too far off or strafe saturated
+                    return _center_camera_in_place(tol_px=65, max_turns=3)
+                prev_abs_err = abs(err_x)
+                strafe_key = "d" if err_x > 0 else "a"
+                hold = max(0.18, min(0.36, abs(err_x) / 520.0))
+                self.ctx.controller.key_press(strafe_key, hold_sec=hold)
+                self.ctx.sleep(0.14)
+            return last_pt, last_score
 
         def _scan_360_in_place() -> tuple[Point | None, float, bool]:
-            """Pure in-place 360° camera sweep (ZERO forward movement) until beacon is locked & centered."""
+            """Pure in-place 360° camera sweep (ZERO movement) -> camera face -> A/D strafe center."""
             for sweep in range(11):
                 if self.ctx.should_stop():
                     return None, 0.0, False
                 safe_img = mask_uid_region(self.ctx.controller.capture())
-                if self._is_reward_modal_open() or _has_prompt(safe_img):
-                    return Point(960, 540), 1.0, True
                 b_pt, b_score = self._find_reward_beacon_center(safe_img)
                 if b_pt is not None:
                     self.ctx.log(
-                        f"[体力] 原地旋转第 {sweep} 步发现领奖信标 (x={b_pt.x}, y={b_pt.y}, score={b_score:.2f})，原地对准方向"
+                        f"[体力] 原地旋转第 {sweep} 步锁定领奖信标 (x={b_pt.x}, y={b_pt.y}, score={b_score:.2f})"
                     )
-                    return _center_beacon_in_place(tol_px=65, max_turns=6)
+                    pt1, sc1 = _center_camera_in_place(tol_px=100, max_turns=5)
+                    if pt1 is None:
+                        return None, 0.0, False
+                    pt2, sc2 = _strafe_center_beacon(tol_px=60, max_steps=3)
+                    return (pt2 or pt1), (sc2 or sc1), False
+                if sweep == 0 and _has_prompt(safe_img):
+                    return Point(960, 540), 1.0, True
                 if sweep < 10:
                     self.ctx.controller.move_mouse_relative(dx=1850, dy=0, steps=10)
-                    self.ctx.sleep(0.24)
+                    self.ctx.sleep(0.20)
             return None, 0.0, False
 
         if self._is_reward_modal_open():
             return True
 
-        # Phase 1: Pure in-place 360° scan & centering (NEVER walk while searching!)
+        # Stage 1 & 2: Rotate IN PLACE -> A/D lateral alignment onto beacon centerline
         b_pt, b_score, at_prompt = _scan_360_in_place()
         if at_prompt:
             self.ctx.log("[体力] 领奖信标已在身前，按 F 打开单/双倍领奖面板")
             if self._try_press_f_and_verify_modal():
                 return True
         if b_pt is None:
-            # Gently level camera pitch once and retry a clean in-place 360° sweep
             self.ctx.controller.move_mouse_relative(dx=0, dy=180, steps=5)
             self.ctx.sleep(0.18)
             b_pt, b_score, at_prompt = _scan_360_in_place()
@@ -450,17 +481,15 @@ class StaminaFarmTask(Operation):
             self.ctx.log("[体力] ⚠ 原地 360° 未锁定领奖信标，尝试原地按 F")
             return self._try_press_f_and_verify_modal()
 
-        self.ctx.log(f"[体力] 已原地对准领奖信标 (x={b_pt.x}, y={b_pt.y})，开始直线前往")
+        self.ctx.log(f"[体力] 已通过镜头+左右平移对齐领奖信标正中 (x={b_pt.x}, y={b_pt.y})，开始直走靠近")
 
-        # Phase 2: Walk strictly along the locked direction; if off-center, stop & re-center IN PLACE first
+        # Stage 3: Walk strictly straight (W); single-step A/D correction if drifted, stop immediately on F prompt
         walked_steps = 0
         rescan_budget = 2
-        for _step in range(24):
+        for _step in range(18):
             if self.ctx.should_stop():
                 return False
             safe = mask_uid_region(self.ctx.controller.capture())
-            if self._is_reward_modal_open():
-                return True
             if _has_prompt(safe):
                 self.ctx.log("[体力] 检测到「领取奖励」提示，停止前进并按 F 打开领奖面板")
                 if self._try_press_f_and_verify_modal():
@@ -468,25 +497,21 @@ class StaminaFarmTask(Operation):
 
             cur_pt, _cur_score = self._find_reward_beacon_center(safe)
             if cur_pt is not None:
-                if abs(cur_pt.x - 960) > 85:
-                    # Re-aim IN PLACE without walking forward
-                    _pt2, _sc2, prompt_now = _center_beacon_in_place(tol_px=65, max_turns=4)
-                    if prompt_now and self._try_press_f_and_verify_modal():
-                        return True
-                    continue
-                step_hold = 0.44 if cur_pt.y < 340 else 0.24
+                err_x = cur_pt.x - 960
+                if abs(err_x) > 85:
+                    _strafe_center_beacon(tol_px=60, max_steps=2)
+                step_hold = 0.48 if cur_pt.y < 340 else 0.26
                 self.ctx.controller.key_press("w", hold_sec=step_hold)
                 walked_steps += 1
-                self.ctx.sleep(0.18)
+                self.ctx.sleep(0.16)
                 continue
 
-            # Beacon disappeared from ROI: either we arrived right next to it, or need an in-place re-scan
-            if walked_steps >= 3:
+            if walked_steps >= 2:
                 if self._try_press_f_and_verify_modal():
                     return True
             if rescan_budget > 0:
                 rescan_budget -= 1
-                self.ctx.log("[体力] 信标离开视野，停步并原地重新扫描定位")
+                self.ctx.log("[体力] 信标离开视野，停步并原地重新扫描对齐")
                 re_pt, _re_sc, re_prompt = _scan_360_in_place()
                 if re_prompt and self._try_press_f_and_verify_modal():
                     return True

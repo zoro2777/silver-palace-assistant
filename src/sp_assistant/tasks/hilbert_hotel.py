@@ -26,6 +26,7 @@ from sp_assistant.combat.auto_planner import detect_live_squad, synthesize_team_
 from sp_assistant.combat.engine import AutoBattleOperator, _send_win32_middle_click
 from sp_assistant.combat.loader import CombatAssetRepository
 from sp_assistant.combat.schema import TeamRotationConfig
+from sp_assistant.combat.state import detect_flash_reaction
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.operation import NodeResult, Operation, node_from, operation_node
 from sp_assistant.core.resolution import Point, Rect
@@ -80,6 +81,17 @@ class HilbertHotelTask(Operation):
     )
     SHOP_BUY_POINT = Point(1662, 989)
     SHOP_CURRENCY_RECT = Rect(1615, 38, 1755, 84)
+    # 3000-point Weekly Reward (每周报酬) milestone columns at 1080p: 500, 1000, 1500, 2000, 2500, 3000
+    WEEKLY_REWARD_MILESTONES: tuple[tuple[int, Point], ...] = (
+        (500, Point(595, 490)),
+        (1000, Point(745, 490)),
+        (1500, Point(895, 490)),
+        (2000, Point(1045, 490)),
+        (2500, Point(1195, 490)),
+        (3000, Point(1345, 490)),
+    )
+    LOBBY_WEEKLY_PTS_RECT = Rect(55, 318, 220, 368)
+    WEEKLY_PAGE_PTS_RECT = Rect(1560, 740, 1820, 845)
     # Grapple / quick-approach prompt keywords & key ([F] 钩索 calibrated in Hilbert Hotel)
     GRAPPLE_KEYWORDS = ("钩索", "抓取", "牵引", "飞跃")
     GRAPPLE_KEY = "f"
@@ -186,6 +198,19 @@ class HilbertHotelTask(Operation):
         hits = self.ctx.vision.ocr_rect(mask_uid_region(self.ctx.controller.capture()), area.rect)
         for text, _conf, _rect in hits:
             m = re.search(r"(\d+)\s*/\s*(\d+)", text)
+            if m:
+                return int(m.group(1)), int(m.group(2))
+        return None
+
+    def _read_lobby_weekly_points(self) -> tuple[int, int] | None:
+        """Read weekly merit points (e.g. 650/3000) directly from Hotel Lobby or 每周报酬 page."""
+        if self.ctx.dry_run:
+            return (0, self.ctx.profile.hilbert_hotel.target_weekly_points)
+        safe = mask_uid_region(self.ctx.controller.capture())
+        for rect in (self.LOBBY_WEEKLY_PTS_RECT, self.WEEKLY_PAGE_PTS_RECT):
+            hits = self.ctx.vision.ocr_rect(safe, rect)
+            joined = "".join(t.replace(" ", "") for t, _, _ in hits)
+            m = re.search(r"(\d+)\s*/\s*(\d+)", joined)
             if m:
                 return int(m.group(1)), int(m.group(2))
         return None
@@ -466,9 +491,35 @@ class HilbertHotelTask(Operation):
         self.ctx.current_screen = "battle"
         t0 = time.perf_counter()
         last_chk = 0.0
+        last_flash_chk = 0.0
+        last_flash_act = 0.0
         last_assist_fallback = 0.0
         last_lock = 0.0
         misses = 0
+
+        def _react_to_flash_if_needed() -> bool:
+            nonlocal last_flash_chk, last_flash_act
+            now_f = time.perf_counter()
+            if now_f - last_flash_chk < 0.25 or now_f - last_flash_act < 0.85:
+                return False
+            last_flash_chk = now_f
+            f_img = mask_uid_region(self.ctx.controller.capture())
+            cue = detect_flash_reaction(f_img, self.ctx.vision)
+            if cue == "yellow":
+                last_flash_act = now_f
+                self.ctx.controller.key_press("rmb", hold_sec=0.05)  # 黄光右键谐振/招架
+                self.ctx.sleep(0.06)
+                self.ctx.controller.key_press("lmb", hold_sec=0.05)
+                return True
+            if cue == "red":
+                last_flash_act = now_f
+                self.ctx.controller.key_press("shift", hold_sec=0.05)  # 红光精准闪避
+                self.ctx.sleep(0.06)
+                self.ctx.controller.key_press("lmb", hold_sec=0.05)  # 快速左键闪避反击
+                self.ctx.sleep(0.06)
+                self.ctx.controller.key_press("lmb", hold_sec=0.05)
+                return True
+            return False
 
         # Lock onto nearest enemy immediately at battle start
         _send_win32_middle_click(hold_sec=0.04)
@@ -480,6 +531,9 @@ class HilbertHotelTask(Operation):
             self.ctx.wait_if_paused()
 
             now = time.perf_counter()
+
+            # 0. Ultra-fast <2ms Yellow/Red flash reaction (RMB resonance / Shift+LMB dodge counter)
+            _react_to_flash_if_needed()
 
             # 1. Ultra-lightweight victory check: ONLY 1 tiny top-left OCR every 3.2s (~0.09s)
             if now - last_chk >= 3.2:
@@ -518,16 +572,19 @@ class HilbertHotelTask(Operation):
                     self.ctx.controller.key_press(assist_key, hold_sec=0.04)
                     self.ctx.sleep(0.04)
 
-            # 4. Continuous Lead Character (Slot 1) aggressive combo string (zero long pauses!)
+            # 4. Continuous Lead Character (Slot 1) aggressive combo string + inline flash reactions
             self.ctx.controller.key_press("q", hold_sec=0.05)
             self.ctx.sleep(0.04)
             self.ctx.controller.key_press("e", hold_sec=0.05)
             self.ctx.sleep(0.06)
-            for _ in range(6):
+            for hit_i in range(6):
                 if self.ctx.should_stop():
                     return "stopped"
+                if hit_i == 3:
+                    _react_to_flash_if_needed()
                 self.ctx.controller.key_press("lmb", hold_sec=0.05)
                 self.ctx.sleep(0.07)
+            _react_to_flash_if_needed()
             self.ctx.controller.key_press("lmb", hold_sec=0.38)  # Charged Heavy Attack
             self.ctx.sleep(0.06)
             for _ in range(2):
@@ -535,8 +592,6 @@ class HilbertHotelTask(Operation):
                     return "stopped"
                 self.ctx.controller.key_press("lmb", hold_sec=0.05)
                 self.ctx.sleep(0.07)
-            self.ctx.controller.key_press("rmb", hold_sec=0.05)  # Opportunistic parry / ambush
-            self.ctx.sleep(0.04)
             self.ctx.controller.key_press("f", hold_sec=0.05)  # Opportunistic execution
 
         return "timeout"
@@ -578,10 +633,10 @@ class HilbertHotelTask(Operation):
         *,
         inside_shop_done: bool = False,
         roi: Rect = DEFAULT_LABEL_ROI,
-        tol_px: int = 65,
+        tol_px: int = 120,
         max_turns: int = 6,
     ) -> tuple[str, Rect] | None:
-        """Strictly rotate camera IN PLACE (ZERO forward W) until the target-priority door is centered."""
+        """Strictly rotate camera IN PLACE (ZERO forward W) until the target-priority door is roughly centered."""
         last_hit: tuple[str, Rect] | None = None
         for _ in range(max_turns):
             if self.ctx.should_stop():
@@ -596,8 +651,91 @@ class HilbertHotelTask(Operation):
                 return hit
             turn_dx = max(-1500, min(1500, int(err_x * 2.6)))
             self.ctx.controller.move_mouse_relative(dx=turn_dx, dy=0, steps=6)
-            self.ctx.sleep(0.16)
+            self.ctx.sleep(0.15)
         return last_hit
+
+    def _strafe_align_door(
+        self,
+        target_priority: int,
+        *,
+        inside_shop_done: bool = False,
+        roi: Rect = DEFAULT_LABEL_ROI,
+        tol_px: int = 60,
+        max_steps: int = 3,
+    ) -> tuple[str, Rect] | None:
+        """BetterGI-style lateral A/D alignment: slide character onto doorway centerline (fast convergence)."""
+        last_hit: tuple[str, Rect] | None = None
+        prev_abs_err: int | None = None
+        for _ in range(max_steps):
+            if self.ctx.should_stop():
+                return None
+            safe = mask_uid_region(self.ctx.controller.capture())
+            hit = self._find_door_by_priority(safe, target_priority, inside_shop_done=inside_shop_done, roi=roi)
+            if hit is None:
+                return last_hit
+            last_hit = hit
+            err_x = hit[1].center.x - 960
+            if abs(err_x) <= tol_px:
+                return hit
+            if abs(err_x) > 220 or (prev_abs_err is not None and abs(err_x) >= prev_abs_err - 10):
+                # Finish fine-centering with camera if door is far away or strafe saturated
+                return self._center_door_in_place(
+                    target_priority, inside_shop_done=inside_shop_done, roi=roi, tol_px=65, max_turns=3
+                )
+            prev_abs_err = abs(err_x)
+            strafe_key = "d" if err_x > 0 else "a"
+            hold = max(0.18, min(0.36, abs(err_x) / 520.0))
+            self.ctx.controller.key_press(strafe_key, hold_sec=hold)
+            self.ctx.sleep(0.14)
+        return last_hit
+
+    def _recover_stuck_via_grapple(
+        self,
+        target_priority: int,
+        *,
+        inside_shop_done: bool = False,
+    ) -> bool:
+        """Stuck recovery: pan camera IN PLACE to locate [F] 钩索, zip via F, then re-find & A/D-align target door."""
+        self.ctx.log("[旅馆] 疑似卡住，原地旋转镜头寻找「F 钩索」脱困")
+        found_grapple = False
+        for sweep in range(10):
+            if self.ctx.should_stop():
+                return False
+            safe = mask_uid_region(self.ctx.controller.capture())
+            hits = self.ctx.vision.ocr_rect(safe, Rect(360, 40, 1560, 380))
+            g_hit = next(((t, r) for t, _, r in hits if any(k in t for k in self.GRAPPLE_KEYWORDS)), None)
+            if g_hit is not None:
+                err_x = g_hit[1].center.x - 960
+                if abs(err_x) > 120:
+                    self.ctx.controller.move_mouse_relative(
+                        dx=max(-1400, min(1400, int(err_x * 2.4))), dy=0, steps=6
+                    )
+                    self.ctx.sleep(0.14)
+                self.ctx.log(f"[旅馆] 发现脱困钩索「{g_hit[0]}」，按 F 钩索飞跃并重新寻找目标门")
+                self.ctx.controller.key_press(self.GRAPPLE_KEY, hold_sec=0.08)
+                self.ctx.sleep(1.15)
+                found_grapple = True
+                break
+            if sweep < 9:
+                self.ctx.controller.move_mouse_relative(dx=1850, dy=0, steps=10)
+                self.ctx.sleep(0.18)
+
+        if not found_grapple:
+            return False
+
+        # After grapple landing, rotate IN PLACE to locate target door again & BetterGI A/D align
+        for sweep in range(10):
+            if self.ctx.should_stop():
+                return False
+            safe = mask_uid_region(self.ctx.controller.capture())
+            if self._find_door_by_priority(safe, target_priority, inside_shop_done=inside_shop_done) is not None:
+                self._center_door_in_place(target_priority, inside_shop_done=inside_shop_done, tol_px=120, max_turns=4)
+                self._strafe_align_door(target_priority, inside_shop_done=inside_shop_done, tol_px=55, max_steps=6)
+                return True
+            if sweep < 9:
+                self.ctx.controller.move_mouse_relative(dx=1850, dy=0, steps=10)
+                self.ctx.sleep(0.18)
+        return True
 
     def _find_matching_label(
         self,
@@ -960,19 +1098,25 @@ class HilbertHotelTask(Operation):
                 self.ctx.controller.move_mouse_relative(dx=step_dir, dy=0, steps=10)
                 self.ctx.sleep(0.18)
 
-        centered = self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=70, max_turns=7)
+        centered = self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=6)
         if centered is None:
             self.ctx.log(f"[旅馆] 未能原地重新锁定「{best.label}」(P{target_prio})，取消盲走")
             return False
 
-        self.ctx.log(f"[旅馆] 已原地对准「{centered[0]}」(P{target_prio}, x={centered[1].center.x})，开始直线前往")
+        # BetterGI-style Stage 2: Lateral A/D strafe to align character onto the doorway centerline!
+        aligned = self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=6)
+        if aligned is not None:
+            centered = aligned
 
-        # Phase 3: Walk straight (single OCR per step -> 6x faster!), re-center IN PLACE if off, strafe if blocked
+        self.ctx.log(f"[旅馆] 已通过镜头+左右平移对齐「{centered[0]}」正中 (P{target_prio}, x={centered[1].center.x})，开始直走")
+
+        # Phase 3: Walk strictly straight (W), A/D re-center on drift, grapple recovery if stuck
         stalled_steps = 0
         lost_steps = 0
         last_label_y: int | None = None
         strafe_dir = "d"
         used_grapple = False
+        used_stuck_grapple = False
         for _ in range(20):
             if self.ctx.should_stop():
                 return False
@@ -1022,7 +1166,8 @@ class HilbertHotelTask(Operation):
                 self.ctx.controller.key_press(self.GRAPPLE_KEY, hold_sec=0.08)
                 self.ctx.sleep(1.1)
                 used_grapple = True
-                self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=70, max_turns=5)
+                self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=4)
+                self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=5)
                 continue
 
             prompt_txt = " ".join(prompt_parts)
@@ -1034,24 +1179,30 @@ class HilbertHotelTask(Operation):
             if cur_hit is not None:
                 lost_steps = 0
                 err_x = cur_hit[1].center.x - 960
-                if abs(err_x) > 105:
-                    self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=70, max_turns=5)
-                    continue
+                if abs(err_x) > 90:
+                    # BetterGI A/D strafe back to doorway centerline (converges in <=2 taps, then walks W!)
+                    self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=60, max_steps=2)
                 if last_label_y is not None and abs(cur_hit[1].center.y - last_label_y) <= 10:
                     stalled_steps += 1
                 else:
                     stalled_steps = 0
                 last_label_y = cur_hit[1].center.y
 
-                if stalled_steps >= 4:
-                    self.ctx.log(f"[旅馆] 前进受阻（疑似障碍/宝箱），向 {strafe_dir.upper()} 侧移绕行后重新对准")
-                    self.ctx.controller.key_press(strafe_dir, hold_sec=0.70)
+                if stalled_steps >= 3:
+                    stalled_steps = 0
+                    if not used_stuck_grapple and self._recover_stuck_via_grapple(
+                        target_prio, inside_shop_done=inside_shop_done
+                    ):
+                        used_stuck_grapple = True
+                        continue
+                    self.ctx.log(f"[旅馆] 前进受阻（无可用钩索），向 {strafe_dir.upper()} 侧移绕行后重新对齐")
+                    self.ctx.controller.key_press(strafe_dir, hold_sec=0.75)
                     self.ctx.sleep(0.15)
                     self.ctx.controller.key_press("w", hold_sec=0.45)
                     self.ctx.sleep(0.15)
                     strafe_dir = "a" if strafe_dir == "d" else "d"
-                    stalled_steps = 0
-                    self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=70, max_turns=5)
+                    self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=4)
+                    self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=4)
                     continue
             else:
                 lost_steps += 1
@@ -1060,14 +1211,20 @@ class HilbertHotelTask(Operation):
                     self.ctx.controller.key_press(strafe_dir, hold_sec=0.35)
                     strafe_dir = "a" if strafe_dir == "d" else "d"
                 if lost_steps >= max_lost:
-                    # Might be blocked behind a pillar/wall: sidestep out into the open, then re-acquire IN PLACE
-                    self.ctx.log(f"[旅馆] 目标门短暂离开视野（疑似柱子遮挡），向 {strafe_dir.upper()} 侧移后原地重瞄")
+                    if not used_stuck_grapple and self._recover_stuck_via_grapple(
+                        target_prio, inside_shop_done=inside_shop_done
+                    ):
+                        used_stuck_grapple = True
+                        lost_steps = 0
+                        continue
+                    self.ctx.log(f"[旅馆] 目标门离开视野，向 {strafe_dir.upper()} 侧移后原地重瞄")
                     self.ctx.controller.key_press(strafe_dir, hold_sec=0.85)
                     self.ctx.sleep(0.15)
                     strafe_dir = "a" if strafe_dir == "d" else "d"
-                    re_hit = self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=70, max_turns=5)
+                    re_hit = self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=5)
                     if re_hit is None:
                         return False
+                    self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=4)
                     lost_steps = 0
                     continue
 
@@ -1284,23 +1441,69 @@ class HilbertHotelTask(Operation):
 
             self._runs_done += 1
 
+            # Check lobby weekly points after each run so we automatically stop once target (3000) is full!
+            if not self.ctx.dry_run and run_idx < cfg.max_runs:
+                pts_now = self._read_lobby_weekly_points()
+                if pts_now is not None:
+                    cur_p, cap_p = pts_now
+                    goal_p = min(cap_p, cfg.target_weekly_points)
+                    self.ctx.log(f"[旅馆] 本轮后每周功绩进度：{cur_p}/{cap_p}（目标 {goal_p}）")
+                    if cur_p >= goal_p:
+                        self.ctx.log("[旅馆] ✅ 已刷满目标每周积分，结束循环并前往领取「每周报酬」")
+                        break
+
         return NodeResult.ok(runs_done=self._runs_done, rooms_cleared=self._rooms_cleared, strategy=cfg.strategy)
 
     @node_from("执行旅馆周常轮次")
     @operation_node("领取旅馆周常积分奖励")
     def claim_weekly_points(self) -> NodeResult:
-        self.ctx.log("[旅馆] 核对并领取旅馆每周报酬/积分奖励")
+        self.ctx.log("[旅馆] 打开「每周报酬」（3000 积分档位页）并逐档领取已解锁奖励")
+        claimed_tiers: list[int] = []
         if self.ctx.dry_run:
-            self.ctx.click_area("hilbert_hotel", "积分兑换入口", wait_sec=0.4)
+            self.ctx.click_area("hilbert_hotel", "旅馆大厅每周报酬入口", wait_sec=0.3)
+            claimed_tiers = [500, 1000]
         else:
-            for _ in range(8):
+            opened_weekly = False
+            for _ in range(18):
                 safe = mask_uid_region(self.ctx.controller.capture())
+                # Already on 每周报酬 page?
+                if self.ctx.vision.find_text(safe, Rect(540, 300, 820, 390), "每周报酬", lcs_threshold=0.6).found:
+                    opened_weekly = True
+                    break
                 if self.ctx.vision.find_text(safe, Rect(50, 270, 220, 380), "每周报酬", lcs_threshold=0.6).found:
-                    self.ctx.click_area("hilbert_hotel", "旅馆大厅每周报酬入口", wait_sec=1.2)
-                    self.ctx.controller.key_press("esc")
-                    self.ctx.sleep(1.0)
+                    self.ctx.click_area("hilbert_hotel", "旅馆大厅每周报酬入口", wait_sec=1.5)
+                    opened_weekly = True
                     break
                 self.ctx.sleep(1.0)
+
+            if opened_weekly:
+                pts = self._read_lobby_weekly_points()
+                cur_pts = pts[0] if pts is not None else 3000
+                cap_pts = pts[1] if pts is not None else 3000
+                self.ctx.log(f"[旅馆] 每周报酬页面当前功绩进度：{cur_pts}/{cap_pts}")
+
+                for tier_pts, tier_pt in self.WEEKLY_REWARD_MILESTONES:
+                    if self.ctx.should_stop():
+                        break
+                    if cur_pts < tier_pts:
+                        break
+                    self.ctx.controller.click(tier_pt)
+                    self.ctx.sleep(0.85)
+                    # Check if reward modal popped up (每周报酬 header temporarily obscured by reward popup)
+                    after = mask_uid_region(self.ctx.controller.capture())
+                    still_page = self.ctx.vision.find_text(
+                        after, Rect(540, 300, 820, 390), "每周报酬", lcs_threshold=0.6
+                    ).found
+                    if not still_page:
+                        claimed_tiers.append(tier_pts)
+                        self.ctx.log(f"[旅馆] ✅ 已领取每周报酬 {tier_pts} 积分档位奖励")
+                        self.ctx.controller.click(Point(960, 880))
+                        self.ctx.sleep(0.75)
+
+                # Exit 每周报酬 page back to lobby
+                self.ctx.controller.key_press("esc")
+                self.ctx.sleep(1.0)
+
             for _ in range(4):
                 scr, _ = self.ctx.screen_registry.detect_screen(self.ctx.controller.capture(), self.ctx.vision)
                 if scr == "main_menu":
@@ -1310,7 +1513,8 @@ class HilbertHotelTask(Operation):
                 self.ctx.sleep(1.8)
         self.ctx.goto_screen("main_menu")
         return NodeResult.ok(
-            f"希尔伯特旅馆完成 {self._runs_done} 轮（共清理 {self._rooms_cleared} 间房）",
+            f"希尔伯特旅馆完成 {self._runs_done} 轮（共清理 {self._rooms_cleared} 间房，领取档位 {claimed_tiers}）",
             runs_done=self._runs_done,
             rooms_cleared=self._rooms_cleared,
+            claimed_tiers=claimed_tiers,
         )

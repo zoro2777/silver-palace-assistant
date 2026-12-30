@@ -58,3 +58,40 @@ def test_hotel_dry_run_end_to_end() -> None:
     assert res.status.value == "success"
     assert task._runs_done == 1
     assert task._rooms_cleared >= 1
+
+
+def test_yellow_and_red_flash_detection_and_reactions() -> None:
+    import cv2
+    import numpy as np
+
+    from sp_assistant.combat.auto_planner import synthesize_team_rotation
+    from sp_assistant.combat.engine import AutoBattleOperator
+    from sp_assistant.combat.loader import CombatAssetRepository
+    from sp_assistant.combat.state import detect_flash_reaction
+
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=True)
+
+    # 1. Yellow flash frame in central combat arena -> detected as "yellow"
+    yellow_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    yellow_hsv = np.full((180, 180, 3), (26, 220, 245), dtype=np.uint8)
+    yellow_frame[350:530, 870:1050] = cv2.cvtColor(yellow_hsv, cv2.COLOR_HSV2BGR)
+    assert detect_flash_reaction(yellow_frame, ctx.vision) == "yellow"
+
+    # 2. Red flash frame in central combat arena -> detected as "red"
+    red_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    red_hsv = np.full((180, 180, 3), (3, 230, 240), dtype=np.uint8)
+    red_frame[350:530, 870:1050] = cv2.cvtColor(red_hsv, cv2.COLOR_HSV2BGR)
+    assert detect_flash_reaction(red_frame, ctx.vision) == "red"
+
+    # 3. AutoBattleOperator triggers RMB parry on parry_flash and Shift+LMB dodge counter on red_flash
+    repo = CombatAssetRepository(PROJECT_ROOT / "assets" / "game_data")
+    rot = synthesize_team_rotation(["cinderella", "kaodilai", "cynthia_ii", "kulaidi"], repo)
+    op = AutoBattleOperator(ctx, repo, team_override=rot)
+    summary = op.simulate(
+        max_seconds=6.0,
+        mock_cues={1.2: "parry_flash", 3.0: "red_flash"},
+    )
+    assert "黄光右键谐振反击" in summary.reactive_triggers
+    assert "红光闪避反击" in summary.reactive_triggers
+    red_events = [e for e in summary.events if e.rule_name == "reactive:红光闪避反击"]
+    assert [e.op for e in red_events[:2]] == ["dodge", "attack"]

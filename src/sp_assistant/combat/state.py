@@ -37,7 +37,8 @@ class StateEntry:
 class BattleCueROIs:
     """1080p normalized ROIs for real-time combat visual cue detection."""
 
-    parry_flash: Rect = Rect(820, 360, 1100, 620)
+    parry_flash: Rect = Rect(520, 200, 1400, 740)
+    red_flash: Rect = Rect(520, 200, 1400, 740)
     execution_prompt: Rect = Rect(840, 630, 1080, 750)
     low_hp_warning: Rect = Rect(710, 965, 1210, 1010)
     skill_ready: Rect = Rect(1520, 910, 1640, 1020)
@@ -47,6 +48,37 @@ class BattleCueROIs:
 
 
 DEFAULT_CUE_ROIS = BattleCueROIs()
+
+
+def detect_flash_reaction(
+    frame: np.ndarray,
+    vision: VisionEngine,
+    rois: BattleCueROIs = DEFAULT_CUE_ROIS,
+) -> str | None:
+    """Fast <1ms HSV flash cue detector for real-time combat loops (zero OCR).
+
+    Returns:
+        'yellow' -> enemy yellow/gold flash (click RMB to Parry/Resonance 谐振)
+        'red'    -> enemy crimson/red flash (press Shift dodge + fast LMB Dodge Counter 闪避反击)
+        None     -> no flash cue detected
+    """
+    if frame is None or frame.size == 0:
+        return None
+    yellow = vision.match_hsv_ratio(
+        frame, rois.parry_flash, (16, 165, 225), (36, 255, 255), min_ratio=0.015
+    )
+    if yellow.found:
+        return "yellow"
+
+    red_lo = vision.match_hsv_ratio(
+        frame, rois.red_flash, (0, 175, 215), (8, 255, 255), min_ratio=0.015
+    )
+    red_hi = vision.match_hsv_ratio(
+        frame, rois.red_flash, (172, 175, 215), (180, 255, 255), min_ratio=0.015
+    )
+    if red_lo.found or red_hi.found:
+        return "red"
+    return None
 
 _DEFAULT_ACTION_ENERGY_GAIN: dict[str, float] = {
     "attack": 7.5,
@@ -298,12 +330,22 @@ class BattleStateTracker:
 
         self._last_vision_poll = now
 
-        # 1. Golden/amber parry flash (化解) in center combat zone
+        # 1a. Golden/yellow flash (黄光 -> 右键谐振/招架) in central combat arena
         parry_res = vision.match_hsv_ratio(
-            frame, self.rois.parry_flash, (15, 160, 210), (38, 255, 255), min_ratio=0.04
+            frame, self.rois.parry_flash, (16, 165, 225), (36, 255, 255), min_ratio=0.015
         )
         if parry_res.found:
             detected.add("parry_flash")
+
+        # 1b. Crimson/red flash (红光 -> Shift 闪避 + 左键闪避反击) in central combat arena
+        red_lo = vision.match_hsv_ratio(
+            frame, self.rois.red_flash, (0, 175, 215), (8, 255, 255), min_ratio=0.015
+        )
+        red_hi = vision.match_hsv_ratio(
+            frame, self.rois.red_flash, (172, 175, 215), (180, 255, 255), min_ratio=0.015
+        )
+        if (red_lo.found or red_hi.found) and "parry_flash" not in detected:
+            detected.add("red_flash")
 
         # 2. Low-HP red danger warning (check both low-hue and high-hue HSV red bands)
         low_hp_lo = vision.match_hsv_ratio(

@@ -367,16 +367,26 @@ def synthesize_team_rotation(
             ]
         )
 
-    # --- 2. Reactive interrupts: parry, execution, low HP sustain ---
+    # --- 2. Reactive interrupts: yellow flash parry/resonance, red flash dodge counter, execution, low HP ---
     reactive_rules: list[ReactiveRule] = [
         ReactiveRule(
-            name="闪光化解反击",
+            name="黄光右键谐振反击",
             trigger="parry_flash",
-            priority=120,
-            cooldown_sec=1.2,
+            priority=125,
+            cooldown_sec=0.9,
             actions=[
-                RotationAction(op="parry", wait_after_sec=0.1, comment="精准化解"),
-                RotationAction(op="attack", repeat=2, interval_sec=0.12, wait_after_sec=0.06, comment="化解反击"),
+                RotationAction(op="parry", hold_sec=0.05, wait_after_sec=0.08, comment="黄光右键谐振/招架"),
+                RotationAction(op="attack", repeat=2, hold_sec=0.05, interval_sec=0.08, wait_after_sec=0.05, comment="谐振追击"),
+            ],
+        ),
+        ReactiveRule(
+            name="红光闪避反击",
+            trigger="red_flash",
+            priority=122,
+            cooldown_sec=0.9,
+            actions=[
+                RotationAction(op="dodge", hold_sec=0.05, wait_after_sec=0.06, comment="红光精准闪避"),
+                RotationAction(op="attack", repeat=2, hold_sec=0.05, interval_sec=0.07, wait_after_sec=0.05, comment="闪避反击"),
             ],
         ),
         ReactiveRule(
