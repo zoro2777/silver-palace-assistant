@@ -15,33 +15,41 @@ Live mechanics:
 from __future__ import annotations
 
 import re
+import time
 
 import cv2
 import numpy as np
 
 from sp_assistant.combat.loader import CombatAssetRepository
+from sp_assistant.combat.schema import CharacterProfile
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.operation import NodeResult, Operation, node_from, operation_node
 from sp_assistant.core.resolution import Point, Rect
-from sp_assistant.core.vision import mask_uid_region
+from sp_assistant.core.vision import lcs_ratio, mask_uid_region
 from sp_assistant.game.catalog import GameCatalog
 
 
 class AffinityGiftTask(Operation):
     TASK_ID = "affinity_gift"
-    TASK_NAME = "自动送礼（按顺序送未满好感角色）"
+    TASK_NAME = "自动送礼与银城漫步"
 
     # Bottom-left gift card row centers at 1080p (spacing ~96px)
     GIFT_SLOT_Y = 892
     GIFT_SLOT_XS: tuple[int, ...] = (108, 204, 300, 396, 492, 588, 684, 780)
     GIFT_SEND_BTN = Point(1765, 995)
 
+    # Calibrated 1080p Silver City Stroll (银城漫步) points
+    STROLL_ENTRY_BTN = Point(1654, 961)
+    STROLL_CONFIRM_BTN = Point(1725, 990)
+    STROLL_SKIP_ICON = Point(1842, 77)
+    STROLL_SKIP_CONFIRM_BTN = Point(1256, 845)
+
     def __init__(
         self,
         ctx: SPContext,
         stock_overrides: dict[str, int] | None = None,
     ) -> None:
-        super().__init__(ctx, op_name=self.TASK_NAME, max_steps=200)
+        super().__init__(ctx, op_name=self.TASK_NAME, max_steps=260)
         game_data_dir = ctx.assets_dir / "game_data"
         self.catalog = GameCatalog(game_data_dir)
         self.combat_repo = CombatAssetRepository(game_data_dir)
@@ -51,6 +59,9 @@ class AffinityGiftTask(Operation):
         self.gifts_bought: dict[str, int] = {}
         self.characters_gifted: int = 0
         self.daily_remaining: int | None = None
+        self.strolls_completed: int = 0
+        self.stroll_characters: list[str] = []
+        self._stroll_quota_exhausted: bool = False
 
     @staticmethod
     def parse_char_quota_and_selected(text: str) -> tuple[int | None, int, int]:
@@ -85,6 +96,41 @@ class AffinityGiftTask(Operation):
         t = text.upper().replace(" ", "")
         if any(k in t for k in ("MAX", "满级", "已满")):
             return True
+        return False
+
+    @staticmethod
+    def parse_stroll_remaining(text: str) -> int | None:
+        """Parse '今日剩余次数 1/2' or '0/2' -> remaining int (0..2), or None if digit unreadable."""
+        cleaned = text.replace(" ", "")
+        m = re.search(r"(\d+)\s*/\s*2", cleaned)
+        if m:
+            val = int(m.group(1))
+            if 0 <= val <= 2:
+                return val
+        return None
+
+    @staticmethod
+    def matches_character_name(ocr_name: str, profile: CharacterProfile) -> bool:
+        """Return True if the OCR-read character name on 同谋·侧写 matches the target CharacterProfile."""
+        raw = re.sub(r"[\s·•\-_()（）]", "", ocr_name).strip()
+        if not raw:
+            return False
+        candidates: list[str] = []
+        for source in (profile.name, profile.title_alias):
+            if not source:
+                continue
+            full = re.sub(r"[\s·•\-_()（）]", "", source)
+            if full:
+                candidates.append(full)
+            for part in re.split(r"[·•/\s()（）]+", source):
+                p = part.strip()
+                if len(p) >= 2:
+                    candidates.append(p)
+        for cand in candidates:
+            if cand == raw or cand in raw or raw in cand:
+                return True
+            if len(raw) >= 2 and len(cand) >= 2 and lcs_ratio(raw, cand) >= 0.66:
+                return True
         return False
 
     def _read_profile_char_and_max(self, safe_img: np.ndarray) -> tuple[str, bool]:
@@ -293,11 +339,144 @@ class AffinityGiftTask(Operation):
     def goto_acquaintances(self) -> NodeResult:
         cfg = self.ctx.profile.affinity_gift
         if not cfg.enabled:
-            return NodeResult.skipped("自动送礼任务未启用")
-        if cfg.daily_character_limit <= 0:
-            return NodeResult.skipped("每日送礼角色人数上限为 0，跳过送礼")
+            return NodeResult.skipped("自动送礼与银城漫步任务未启用")
+        stroll_on = bool(getattr(cfg, "enable_silver_city_stroll", True)) and int(
+            getattr(cfg, "daily_stroll_limit", 2)
+        ) > 0
+        if cfg.daily_character_limit <= 0 and not stroll_on:
+            return NodeResult.skipped("每日送礼人数上限为 0 且未开启银城漫步，跳过任务")
         self.ctx.goto_screen("acquaintances")
         return NodeResult.ok()
+
+    def _read_stroll_remaining_from_prep(self, safe_img: np.ndarray) -> int | None:
+        """Read remaining Silver City Stroll count (0/2, 1/2, 2/2) using 3x upscaled crop."""
+        crop = safe_img[905:960, 1580:1900]
+        if crop.size == 0:
+            return None
+        crop3x = cv2.resize(crop, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_CUBIC)
+        hits = self.ctx.vision.ocr_rect(crop3x, Rect(0, 0, crop3x.shape[1], crop3x.shape[0]))
+        joined = " ".join(t for t, _, _ in hits)
+        val = self.parse_stroll_remaining(joined)
+        if val is not None:
+            return val
+        # Also try binarized grayscale for styled red/dim '0' digit
+        gray = cv2.cvtColor(crop3x, cv2.COLOR_BGR2GRAY)
+        _, thresh = cv2.threshold(gray, 110, 255, cv2.THRESH_BINARY)
+        thresh_bgr = cv2.cvtColor(thresh, cv2.COLOR_GRAY2BGR)
+        hits2 = self.ctx.vision.ocr_rect(thresh_bgr, Rect(0, 0, thresh_bgr.shape[1], thresh_bgr.shape[0]))
+        return self.parse_stroll_remaining(" ".join(t for t, _, _ in hits2))
+
+    def _is_on_stroll_prep_screen(self, safe_img: np.ndarray) -> bool:
+        title_area = self.ctx.screen_registry.get_area("acquaintances", "银城漫步标题")
+        return self.ctx.vision.find_text(safe_img, title_area.rect, "银城漫步", lcs_threshold=0.6).found
+
+    def _is_open_world_hud_visible(self, safe_img: np.ndarray) -> bool:
+        hits = self.ctx.vision.ocr_rect(safe_img, Rect(1700, 860, 1915, 1065))
+        txt = " ".join(t for t, _, _ in hits)
+        return any(k in txt for k in ("抓取", "观察", "功能轮盘", "召唤马匹"))
+
+    def _run_silver_city_stroll_for_current_char(self, char_name: str) -> tuple[bool, bool]:
+        """Run one Silver City Stroll (银城漫步) for the currently focused character on 同谋·侧写.
+
+        Returns `(completed, quota_exhausted)`.
+        """
+        if self.ctx.dry_run:
+            self.ctx.click_area("acquaintances", "银城漫步按钮", wait_sec=0.3)
+            self.ctx.click_area("acquaintances", "银城漫步确认按钮", wait_sec=0.3)
+            self.ctx.click_area("acquaintances", "漫步右上角跳过图标", wait_sec=0.2)
+            self.ctx.click_area("acquaintances", "漫步跳过剧情确认按钮", wait_sec=0.2)
+            return True, False
+
+        self.ctx.log(f"[漫步] 为「{char_name}」打开右下角「银城漫步」")
+        self.ctx.click_area("acquaintances", "银城漫步按钮", wait_sec=1.8)
+
+        prep_img = mask_uid_region(self.ctx.controller.capture())
+        if not self._is_on_stroll_prep_screen(prep_img):
+            self.ctx.log(f"[漫步] 「{char_name}」未进入银城漫步界面（可能尚未解锁或暂不可用），跳过")
+            return False, False
+
+        rem = self._read_stroll_remaining_from_prep(prep_img)
+        if rem is not None:
+            self.ctx.log(f"[漫步] 检测到今日银城漫步剩余次数：{rem}/2")
+            if rem <= 0:
+                self.ctx.log("[漫步] ✅ 今日银城漫步次数已用尽 (0/2)，退出漫步准备界面")
+                self.ctx.controller.key_press("esc")
+                self.ctx.sleep(1.0)
+                return False, True
+
+        # Click 确认 to depart on the Silver City Stroll
+        self.ctx.click_area("acquaintances", "银城漫步确认按钮", wait_sec=2.2)
+        after_confirm = mask_uid_region(self.ctx.controller.capture())
+        if self._is_on_stroll_prep_screen(after_confirm):
+            # Still on prep screen after clicking 确认 -> daily quota (0/2) exhausted!
+            self.ctx.log("[漫步] 点击确认后仍停留在银城漫步准备页，判定今日次数已用尽 (0/2)，按 Esc 退出")
+            self.ctx.controller.key_press("esc")
+            self.ctx.sleep(1.0)
+            return False, True
+
+        # Wait for loading screen to finish and dialogue scene to begin, then skip cleanly until open-world HUD returns
+        self.ctx.log(f"[漫步] 已进入「{char_name}」银城漫步，等待加载并点击右上角跳过剧情")
+        self.ctx.sleep(3.5)
+
+        t0 = time.perf_counter()
+        skip_confirm_area = self.ctx.screen_registry.get_area("acquaintances", "漫步跳过剧情确认按钮")
+        skip_gift_area = self.ctx.screen_registry.get_area("acquaintances", "漫步跳过赠礼选项")
+
+        while time.perf_counter() - t0 < 48.0:
+            if self.ctx.should_stop():
+                return False, False
+
+            frame = mask_uid_region(self.ctx.controller.capture())
+            if self._is_open_world_hud_visible(frame):
+                self.ctx.current_screen = "world"
+                self.ctx.log(f"[漫步] ✅ 「{char_name}」银城漫步已完成并返回大世界")
+                return True, False
+
+            # Check if we returned directly to 同谋·侧写
+            if self.ctx.vision.find_text(frame, Rect(610, 240, 760, 310), "默契等级", lcs_threshold=0.7).found:
+                self.ctx.current_screen = "acquaintances"
+                self.ctx.log(f"[漫步] ✅ 「{char_name}」银城漫步已完成并返回同谋界面")
+                return True, False
+
+            # 1. If 跳过剧情 confirmation modal is open -> click 跳过剧情
+            skip_hit = self.ctx.vision.find_text(frame, skip_confirm_area.rect, "跳过剧情", lcs_threshold=0.6)
+            if skip_hit.found:
+                self.ctx.log("[漫步] 检测到「跳过剧情」确认弹窗，点击确认跳过")
+                self.ctx.controller.click(skip_hit.center or self.STROLL_SKIP_CONFIRM_BTN)
+                self.ctx.sleep(2.4)
+                continue
+
+            # 2. If mid-stroll optional 「[F] 跳过赠礼环节」 prompt appears -> press F!
+            gift_skip_hit = self.ctx.vision.find_text(frame, skip_gift_area.rect, "跳过赠礼", lcs_threshold=0.55)
+            if gift_skip_hit.found:
+                self.ctx.log("[漫步] 检测到「[F] 跳过赠礼环节」，按 F 跳过进入漫步结语")
+                self.ctx.controller.key_press("f", hold_sec=0.10)
+                self.ctx.sleep(2.4)
+                continue
+
+            # 3. Still on loading screen? Wait briefly
+            load_hits = self.ctx.vision.ocr_rect(frame, Rect(1680, 650, 1880, 725))
+            if any("silver" in t.lower() for t, _, _ in load_hits):
+                self.ctx.sleep(1.5)
+                continue
+
+            # 4. Try top-right Skip icon (▶|) to trigger 跳过剧情 modal; otherwise advance dialogue line
+            self.ctx.controller.click(self.STROLL_SKIP_ICON)
+            self.ctx.sleep(1.1)
+            chk = mask_uid_region(self.ctx.controller.capture())
+            skip_hit2 = self.ctx.vision.find_text(chk, skip_confirm_area.rect, "跳过剧情", lcs_threshold=0.6)
+            if skip_hit2.found:
+                self.ctx.log("[漫步] 点击右上角跳过图标 → 确认「跳过剧情」")
+                self.ctx.controller.click(skip_hit2.center or self.STROLL_SKIP_CONFIRM_BTN)
+                self.ctx.sleep(2.4)
+            else:
+                # Advance single closing line / epilogue screen
+                self.ctx.controller.click(Point(960, 540))
+                self.ctx.sleep(1.3)
+
+        self.ctx.current_screen = "world"
+        self.ctx.log(f"[漫步] ⚠ 「{char_name}」银城漫步等待结束超时，尝试返回继续后续流程")
+        return True, False
 
     def _enter_office_gift_panel(self) -> bool:
         """Click 赠礼 -> 确认 -> wait office load -> scroll to 对话 + F -> click 赠送礼物."""
@@ -344,9 +523,17 @@ class AffinityGiftTask(Operation):
         self.ctx.current_screen = "world"
 
     def _process_targets_dry_run(self) -> NodeResult:
-        """Deterministic offline dry-run preserving budget-cap & target simulation tests."""
+        """Deterministic offline dry-run preserving budget-cap, stroll & priority-character simulation tests."""
         cfg = self.ctx.profile.affinity_gift
-        for target in cfg.targets[: cfg.daily_character_limit]:
+        ordered_targets = list(cfg.targets)
+        if getattr(cfg, "enable_priority_character", False) and getattr(cfg, "priority_character_id", ""):
+            prio_id = cfg.priority_character_id
+            ordered_targets.sort(key=lambda t: (0 if t.character_id == prio_id else 1))
+
+        stroll_on = bool(getattr(cfg, "enable_silver_city_stroll", True))
+        max_strolls = max(0, min(2, int(getattr(cfg, "daily_stroll_limit", 2)))) if stroll_on else 0
+
+        for target in ordered_targets[: cfg.daily_character_limit]:
             if self.ctx.should_stop():
                 break
             if not target.enabled or target.daily_count <= 0:
@@ -376,144 +563,273 @@ class AffinityGiftTask(Operation):
             self.characters_gifted += 1
             if target.gift_id in self._stock_overrides:
                 self._stock_overrides[target.gift_id] = max(0, self._stock_overrides[target.gift_id] - send_qty)
+
+            if self.strolls_completed < max_strolls:
+                self.ctx.goto_screen("acquaintances")
+                ok_s, _ = self._run_silver_city_stroll_for_current_char(target.character_id)
+                if ok_s:
+                    self.strolls_completed += 1
+                    self.stroll_characters.append(target.character_id)
+
         return NodeResult.ok(
             gifts_sent=self.gifts_sent,
             gifts_bought=self.gifts_bought,
             budget_spent=self.budget_spent,
             characters_gifted=self.characters_gifted,
+            strolls_completed=self.strolls_completed,
+            stroll_characters=self.stroll_characters,
         )
 
+    def _focus_character_at_index(self, char_index: int) -> tuple[str, bool]:
+        """Navigate to 同谋·侧写 and deterministically step 'E' × char_index from Slot 0."""
+        if self.ctx.current_screen != "acquaintances":
+            self.ctx.goto_screen("acquaintances")
+            self.ctx.sleep(0.8)
+        if char_index > 0:
+            for _ in range(char_index):
+                self.ctx.controller.key_press("e", hold_sec=0.06)
+                self.ctx.sleep(0.38)
+            self.ctx.sleep(0.35)
+        safe_p = mask_uid_region(self.ctx.controller.capture())
+        return self._read_profile_char_and_max(safe_p)
+
+    def _gift_current_character(
+        self,
+        picked_name: str,
+        cur_idx: int,
+        per_char_cap: int,
+        max_chars: int,
+    ) -> tuple[bool, bool, bool]:
+        """Enter office gift UI for currently focused character and send up to 3 gifts.
+
+        Returns `(gifted_ok, stop_all_gifting, retry_same_char_after_buy)`.
+        """
+        cfg = self.ctx.profile.affinity_gift
+        self.ctx.log(f"[送礼] 选中第 {cur_idx + 1} 位角色「{picked_name}」，进入事务所赠礼界面")
+        if not self._enter_office_gift_panel():
+            return False, True, False
+
+        safe_g = mask_uid_region(self.ctx.controller.capture())
+        char_rem, char_cap, _sel, daily_rem = self._read_gift_ui_status(safe_g)
+        if daily_rem is not None:
+            self.daily_remaining = daily_rem
+        self.ctx.log(
+            f"[送礼] 「{picked_name}」今日可接受：{char_rem if char_rem is not None else '?'}/{char_cap}，"
+            f"今日可赠送剩余：{self.daily_remaining if self.daily_remaining is not None else '?'}"
+        )
+
+        # 1. Account daily quota exhausted -> stop gifting immediately!
+        if self.daily_remaining is not None and self.daily_remaining <= 0:
+            self.ctx.log("[送礼] ✅ 今日可赠送次数为 0，退出赠礼界面")
+            self._exit_office_gift_panel()
+            return False, True, False
+
+        # 2. This character already received all 3 gifts today (0/3) -> skip gifting for this character
+        if char_rem is not None and char_rem <= 0:
+            self.ctx.log(f"[送礼] 跳过「{picked_name}」送礼：今日送礼次数已满 (0/{char_cap})")
+            self._exit_office_gift_panel()
+            return False, False, False
+
+        # 3. Compute exact gifts needed & select across slots (1st -> 2nd -> 3rd...)
+        need_qty = min(
+            char_rem if char_rem is not None else per_char_cap,
+            self.daily_remaining if self.daily_remaining is not None else per_char_cap,
+            per_char_cap,
+        )
+        selected, any_stock = self._select_gifts_across_slots(need_qty)
+
+        if selected == 0 and any_stock:
+            self.ctx.log(f"[送礼] 背包有礼但无法选中，判定「{picked_name}」今日已无受礼次数，跳过送礼")
+            self._exit_office_gift_panel()
+            return False, False, False
+
+        # Optional auto-buy ONLY if user explicitly enabled auto_buy_when_empty AND inventory truly empty
+        if selected == 0 and not any_stock and cfg.auto_buy_when_empty:
+            fallback_gift = cfg.targets[0].gift_id if cfg.targets else "silver_pocket_watch"
+            self._exit_office_gift_panel()
+            bought = self._buy_gift_from_shop(fallback_gift, need_qty)
+            if bought > 0:
+                return False, False, True
+            self.ctx.log("[送礼] 礼物库存为空且未能购入，结束送礼环节")
+            return False, True, False
+
+        if selected <= 0:
+            self.ctx.log("[送礼] 背包可用礼物不足（未开启自动购礼），结束送礼环节")
+            self._exit_office_gift_panel()
+            return False, True, False
+
+        # 4. Click 赠送 and update remaining daily count!
+        self.ctx.log(f"[送礼] 向「{picked_name}」赠送 {selected} 件礼物")
+        self.ctx.controller.click(self.GIFT_SEND_BTN)
+        self.ctx.sleep(1.8)
+        self.ctx.controller.click(Point(960, 880))
+        self.ctx.sleep(0.6)
+
+        after_send = mask_uid_region(self.ctx.controller.capture())
+        _r2, _c2, _s2, updated_daily = self._read_gift_ui_status(after_send)
+        if updated_daily is not None:
+            self.daily_remaining = updated_daily
+        elif self.daily_remaining is not None:
+            self.daily_remaining = max(0, self.daily_remaining - selected)
+
+        self.gifts_sent[picked_name] = self.gifts_sent.get(picked_name, 0) + selected
+        self.characters_gifted += 1
+        self.ctx.log(
+            f"[送礼] ✅ 「{picked_name}」送礼完成（×{selected} | 已送 {self.characters_gifted}/{max_chars} 人"
+            f" | 更新今日可赠送剩余：{self.daily_remaining}）"
+        )
+        self._exit_office_gift_panel()
+        return True, False, False
+
+    def _find_priority_character_index(
+        self,
+        target_profile: CharacterProfile,
+        max_scan: int = 24,
+    ) -> tuple[int | None, str, bool]:
+        """Scan 同谋·侧写 from Slot 0 via 'E' to locate the user's priority character."""
+        if self.ctx.current_screen != "acquaintances":
+            self.ctx.goto_screen("acquaintances")
+            self.ctx.sleep(0.8)
+        first_name: str | None = None
+        for idx in range(max_scan):
+            if self.ctx.should_stop():
+                break
+            if idx > 0:
+                self.ctx.controller.key_press("e", hold_sec=0.06)
+                self.ctx.sleep(0.40)
+            safe_p = mask_uid_region(self.ctx.controller.capture())
+            picked_name, is_maxed = self._read_profile_char_and_max(safe_p)
+            if idx == 0:
+                first_name = picked_name
+            elif first_name and picked_name == first_name:
+                break
+            if self.matches_character_name(picked_name, target_profile):
+                self.ctx.log(f"[送礼] ✅ 已定位优先目标角色「{picked_name}」（列表第 {idx + 1} 位）")
+                return idx, picked_name, is_maxed
+        self.ctx.log(f"[送礼] ⚠ 未在同谋列表中找到优先角色「{target_profile.name}」，将按默认顺序执行")
+        return None, "", False
+
     @node_from("进入同谋侧写界面")
-    @operation_node("按顺序向未满好感角色送礼")
+    @operation_node("按顺序向未满好感角色送礼与银城漫步")
     def process_targets(self) -> NodeResult:
         if self.ctx.dry_run:
             return self._process_targets_dry_run()
 
         cfg = self.ctx.profile.affinity_gift
-        max_chars = max(1, int(getattr(cfg, "daily_character_limit", 4)))
+        max_chars = max(0, int(getattr(cfg, "daily_character_limit", 4)))
         per_char_cap = max(1, int(getattr(cfg, "gifts_per_character", 3)))
+        stroll_enabled = bool(getattr(cfg, "enable_silver_city_stroll", True))
+        max_strolls = max(0, min(2, int(getattr(cfg, "daily_stroll_limit", 2)))) if stroll_enabled else 0
+        prio_enabled = bool(getattr(cfg, "enable_priority_character", False))
+        prio_char_id = str(getattr(cfg, "priority_character_id", "") or "").strip()
+
+        gifting_done = max_chars <= 0
+
+        def _need_more_gifts() -> bool:
+            if gifting_done or self.characters_gifted >= max_chars:
+                return False
+            if self.daily_remaining is not None and self.daily_remaining <= 0:
+                return False
+            return True
+
+        def _need_more_strolls() -> bool:
+            return stroll_enabled and not self._stroll_quota_exhausted and self.strolls_completed < max_strolls
+
+        self.ctx.log(
+            f"[送礼] 开始执行好感日常（送礼上限：{max_chars} 人×{per_char_cap} 礼 | "
+            f"银城漫步：{'开启，上限 ' + str(max_strolls) + ' 次' if stroll_enabled else '关闭'} | "
+            f"优先对象：{prio_char_id if (prio_enabled and prio_char_id) else '未启用'} | "
+            f"缺货自动购礼={'开启' if cfg.auto_buy_when_empty else '关闭'}）"
+        )
+
+        handled_indices: set[int] = set()
+
+        # --- Phase 1: Optional Priority Character FIRST (gift + Silver City Stroll) ---
+        if prio_enabled and prio_char_id and (_need_more_gifts() or _need_more_strolls()):
+            prio_prof = self.combat_repo.get_character(prio_char_id)
+            if prio_prof is not None:
+                self.ctx.log(f"[送礼] 已启用优先目标角色「{prio_prof.name}」，优先定位并执行送礼与银城漫步")
+                prio_idx, prio_name, prio_maxed = self._find_priority_character_index(prio_prof)
+                if prio_idx is not None:
+                    handled_indices.add(prio_idx)
+                    if prio_maxed:
+                        self.ctx.log(f"[送礼] 优先角色「{prio_name}」好感度已满，仍将按需检查银城漫步")
+                    elif _need_more_gifts():
+                        _ok, stop_g, retry_buy = self._gift_current_character(
+                            prio_name, prio_idx, per_char_cap, max_chars
+                        )
+                        if retry_buy:
+                            prio_name, _ = self._focus_character_at_index(prio_idx)
+                            _ok, stop_g, _ = self._gift_current_character(
+                                prio_name, prio_idx, per_char_cap, max_chars
+                            )
+                        if stop_g:
+                            gifting_done = True
+
+                    if _need_more_strolls() and not self.ctx.should_stop():
+                        if self.ctx.current_screen != "acquaintances":
+                            self._focus_character_at_index(prio_idx)
+                        stroll_ok, exhausted = self._run_silver_city_stroll_for_current_char(prio_name)
+                        if exhausted:
+                            self._stroll_quota_exhausted = True
+                        elif stroll_ok:
+                            self.strolls_completed += 1
+                            self.stroll_characters.append(prio_name)
+            else:
+                self.ctx.log(f"[送礼] ⚠ 未找到优先角色档案：{prio_char_id}，按默认顺序执行")
+
+        # --- Phase 2: Default Sorted Order for remaining gifts & remaining Silver City Strolls ---
         char_index = 0
         first_char_name: str | None = None
         max_inspect = 16
 
-        self.ctx.log(
-            f"[送礼] 开始按当前列表顺序赠送未满好感角色（目标人数：{max_chars} 人，每人最多 {per_char_cap} 礼，"
-            f"缺货自动购礼={'开启' if cfg.auto_buy_when_empty else '关闭'}）"
-        )
-
         while char_index < max_inspect:
             if self.ctx.should_stop():
                 break
-            if self.characters_gifted >= max_chars:
-                self.ctx.log(f"[送礼] ✅ 已完成设定赠送人数上限 ({self.characters_gifted}/{max_chars} 人)，结束送礼")
-                break
-            if self.daily_remaining is not None and self.daily_remaining <= 0:
-                self.ctx.log("[送礼] ✅ 今日可赠送次数已用完（0），结束送礼")
-                break
-
-            if self.ctx.current_screen != "acquaintances":
-                self.ctx.goto_screen("acquaintances")
-                self.ctx.sleep(0.8)
-
-            # Deterministic index stepping from Slot 0 using 'E' (avoids OCR-typo re-visits!)
-            if char_index > 0:
-                for _ in range(char_index):
-                    self.ctx.controller.key_press("e", hold_sec=0.06)
-                    self.ctx.sleep(0.38)
-                self.ctx.sleep(0.35)
-
-            safe_p = mask_uid_region(self.ctx.controller.capture())
-            picked_name, is_maxed = self._read_profile_char_and_max(safe_p)
-            if char_index == 0:
-                first_char_name = picked_name
-            elif first_char_name and picked_name == first_char_name:
-                self.ctx.log("[送礼] 已循环回到首位角色，列表遍历完成，结束送礼")
+            if not _need_more_gifts() and not _need_more_strolls():
+                self.ctx.log(
+                    f"[送礼] ✅ 好感日常全部达标（已送礼 {self.characters_gifted}/{max_chars} 人，"
+                    f"银城漫步 {self.strolls_completed}/{max_strolls} 次），结束任务"
+                )
                 break
 
             cur_idx = char_index
             char_index += 1
+            if cur_idx in handled_indices:
+                continue
+
+            picked_name, is_maxed = self._focus_character_at_index(cur_idx)
+            if cur_idx == 0:
+                first_char_name = picked_name
+            elif first_char_name and picked_name == first_char_name:
+                self.ctx.log("[送礼] 已循环回到首位角色，列表遍历完成，结束任务")
+                break
 
             if is_maxed:
                 self.ctx.log(f"[送礼] 跳过第 {cur_idx + 1} 位「{picked_name}」：好感度已满，顺延下一位")
                 continue
 
-            self.ctx.log(f"[送礼] 选中第 {cur_idx + 1} 位角色「{picked_name}」，进入事务所赠礼界面")
-            if not self._enter_office_gift_panel():
-                break
-
-            safe_g = mask_uid_region(self.ctx.controller.capture())
-            char_rem, char_cap, _sel, daily_rem = self._read_gift_ui_status(safe_g)
-            if daily_rem is not None:
-                self.daily_remaining = daily_rem
-            self.ctx.log(
-                f"[送礼] 「{picked_name}」今日可接受：{char_rem if char_rem is not None else '?'}/{char_cap}，"
-                f"今日可赠送剩余：{self.daily_remaining if self.daily_remaining is not None else '?'}"
-            )
-
-            # 1. Account daily quota exhausted -> stop entire task immediately!
-            if self.daily_remaining is not None and self.daily_remaining <= 0:
-                self.ctx.log("[送礼] ✅ 今日可赠送次数为 0，退出并结束送礼任务")
-                self._exit_office_gift_panel()
-                break
-
-            # 2. This character already received all 3 gifts today (0/3) -> skip to next character!
-            if char_rem is not None and char_rem <= 0:
-                self.ctx.log(f"[送礼] 跳过「{picked_name}」：今日送礼次数已满 (0/{char_cap})，继续下一位角色")
-                self._exit_office_gift_panel()
-                continue
-
-            # 3. Compute exact gifts needed for this character & select across slots (1st -> 2nd -> 3rd...)
-            need_qty = min(
-                char_rem if char_rem is not None else per_char_cap,
-                self.daily_remaining if self.daily_remaining is not None else per_char_cap,
-                per_char_cap,
-            )
-            selected, any_stock = self._select_gifts_across_slots(need_qty)
-
-            if selected == 0 and any_stock:
-                # Inventory still has gifts, so this character cannot accept more today (e.g. dimmed 0/3) -> skip!
-                self.ctx.log(f"[送礼] 背包有礼但无法选中，判定「{picked_name}」今日已无受礼次数，跳过继续下一位")
-                self._exit_office_gift_panel()
-                continue
-
-            # Optional auto-buy ONLY if user explicitly enabled auto_buy_when_empty AND inventory truly empty
-            if selected == 0 and not any_stock and cfg.auto_buy_when_empty:
-                fallback_gift = cfg.targets[0].gift_id if cfg.targets else "silver_pocket_watch"
-                self._exit_office_gift_panel()
-                bought = self._buy_gift_from_shop(fallback_gift, need_qty)
-                if bought > 0:
+            # 1) Gift this character if gifting still needed
+            if _need_more_gifts():
+                _gifted_ok, stop_g, retry_buy = self._gift_current_character(
+                    picked_name, cur_idx, per_char_cap, max_chars
+                )
+                if retry_buy:
                     char_index = cur_idx
                     continue
-                self.ctx.log("[送礼] 礼物库存为空且未能购入，结束送礼")
-                break
+                if stop_g:
+                    gifting_done = True
 
-            if selected <= 0:
-                self.ctx.log(f"[送礼] 背包可用礼物不足（未开启自动购礼），跳过「{picked_name}」并结束送礼")
-                self._exit_office_gift_panel()
-                break
-
-            # 4. Click 赠送 and update remaining daily count!
-            self.ctx.log(f"[送礼] 向「{picked_name}」赠送 {selected} 件礼物")
-            self.ctx.controller.click(self.GIFT_SEND_BTN)
-            self.ctx.sleep(1.8)
-            # Dismiss any affinity level-up banner via neutral area tap
-            self.ctx.controller.click(Point(960, 880))
-            self.ctx.sleep(0.6)
-
-            after_send = mask_uid_region(self.ctx.controller.capture())
-            _r2, _c2, _s2, updated_daily = self._read_gift_ui_status(after_send)
-            if updated_daily is not None:
-                self.daily_remaining = updated_daily
-            elif self.daily_remaining is not None:
-                self.daily_remaining = max(0, self.daily_remaining - selected)
-
-            self.gifts_sent[picked_name] = self.gifts_sent.get(picked_name, 0) + selected
-            self.characters_gifted += 1
-            self.ctx.log(
-                f"[送礼] ✅ 「{picked_name}」送礼完成（×{selected} | 已送 {self.characters_gifted}/{max_chars} 人"
-                f" | 更新今日可赠送剩余：{self.daily_remaining}）"
-            )
-            self._exit_office_gift_panel()
+            # 2) Silver City Stroll for this character if stroll quota still available
+            if _need_more_strolls() and not self.ctx.should_stop():
+                if self.ctx.current_screen != "acquaintances":
+                    self._focus_character_at_index(cur_idx)
+                stroll_ok, exhausted = self._run_silver_city_stroll_for_current_char(picked_name)
+                if exhausted:
+                    self._stroll_quota_exhausted = True
+                elif stroll_ok:
+                    self.strolls_completed += 1
+                    self.stroll_characters.append(picked_name)
 
         return NodeResult.ok(
             gifts_sent=self.gifts_sent,
@@ -521,20 +837,28 @@ class AffinityGiftTask(Operation):
             budget_spent=self.budget_spent,
             characters_gifted=self.characters_gifted,
             daily_remaining=self.daily_remaining,
+            strolls_completed=self.strolls_completed,
+            stroll_characters=self.stroll_characters,
         )
 
-    @node_from("按顺序向未满好感角色送礼")
+    @node_from("按顺序向未满好感角色送礼与银城漫步")
     @operation_node("返回主菜单")
     def finish(self) -> NodeResult:
         self.ctx.goto_screen("main_menu")
         total_sent = sum(self.gifts_sent.values())
         total_bought = sum(self.gifts_bought.values())
+        parts = [f"向 {self.characters_gifted} 位角色送出 {total_sent} 件礼物"]
+        if self.strolls_completed:
+            parts.append(f"完成 {self.strolls_completed} 次银城漫步（{'、'.join(self.stroll_characters)}）")
+        if total_bought:
+            parts.append(f"自动补购 {total_bought} 件（花费 {self.budget_spent}）")
         return NodeResult.ok(
-            f"自动送礼完成：共向 {self.characters_gifted} 位角色送出 {total_sent} 件礼物"
-            + (f"，自动补购 {total_bought} 件（花费 {self.budget_spent}）" if total_bought else ""),
+            f"同谋好感日常完成：{'，'.join(parts)}",
             gifts_sent=self.gifts_sent,
             gifts_bought=self.gifts_bought,
             budget_spent=self.budget_spent,
             characters_gifted=self.characters_gifted,
             daily_remaining=self.daily_remaining,
+            strolls_completed=self.strolls_completed,
+            stroll_characters=self.stroll_characters,
         )

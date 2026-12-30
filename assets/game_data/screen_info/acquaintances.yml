@@ -90,6 +90,41 @@ area_list:
     pc_rect: [1685, 785, 1890, 830]
     text: ""
     calibrated: true
+  - area_name: 银城漫步按钮
+    id_mark: false
+    pc_rect: [1575, 932, 1735, 990]
+    text: 银城漫步
+    calibrated: true
+  - area_name: 银城漫步标题
+    id_mark: false
+    pc_rect: [96, 42, 230, 92]
+    text: 银城漫步
+    calibrated: true
+  - area_name: 银城漫步剩余次数区
+    id_mark: false
+    pc_rect: [1580, 905, 1900, 960]
+    text: 今日剩余次数
+    calibrated: true
+  - area_name: 银城漫步确认按钮
+    id_mark: false
+    pc_rect: [1660, 955, 1790, 1020]
+    text: 确认
+    calibrated: true
+  - area_name: 漫步右上角跳过图标
+    id_mark: false
+    pc_rect: [1812, 50, 1874, 104]
+    text: ""
+    calibrated: true
+  - area_name: 漫步跳过剧情确认按钮
+    id_mark: false
+    pc_rect: [1180, 815, 1335, 875]
+    text: 跳过剧情
+    calibrated: true
+  - area_name: 漫步跳过赠礼选项
+    id_mark: false
+    pc_rect: [1300, 610, 1620, 675]
+    text: 跳过赠礼环节
+    calibrated: true
   - area_name: 返回主菜单
     id_mark: false
     pc_rect: [1818, 36, 1874, 86]

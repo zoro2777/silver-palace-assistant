@@ -207,6 +207,20 @@ def test_growth_goal_manager_pin_replace_reorder_delete_and_mode_switch():
         sp._clear_all_char_goals()
         assert win.ctx.profile.stamina.character_goals == []
         assert sp.goals_table.rowCount() == 0
+
+        # 5. Verify TasksPage Silver City Stroll & priority character controls (default OFF)
+        tp = win.tasks_page
+        assert tp.cb_stroll_enabled.isChecked() is True
+        assert tp.stroll_limit_spin.value() == 2
+        assert tp.cb_priority_char.isChecked() is False
+        assert not tp.priority_char_combo.isEnabled()
+
+        tp.cb_priority_char.setChecked(True)
+        app.processEvents()
+        assert tp.priority_char_combo.isEnabled()
+        tp._save()
+        assert win.ctx.profile.affinity_gift.enable_priority_character is True
+        assert win.ctx.profile.affinity_gift.priority_character_id != ""
     finally:
         win.close()
         app.processEvents()

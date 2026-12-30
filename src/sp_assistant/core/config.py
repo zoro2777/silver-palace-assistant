@@ -237,6 +237,10 @@ class AffinityGiftSettings(BaseModel):
     enabled: bool = True
     daily_character_limit: int = 4
     gifts_per_character: int = 3
+    enable_silver_city_stroll: bool = True
+    daily_stroll_limit: int = 2
+    enable_priority_character: bool = False
+    priority_character_id: str = ""
     auto_buy_when_empty: bool = False
     daily_budget_cap: int = 50000
     targets: list[GiftTarget] = Field(

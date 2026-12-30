@@ -17,6 +17,7 @@ from qfluentwidgets import (
     TitleLabel,
 )
 
+from sp_assistant.combat.loader import CombatAssetRepository
 from sp_assistant.core.context import SPContext
 
 
@@ -24,6 +25,7 @@ class TasksPage(ScrollArea):
     def __init__(self, ctx: SPContext, parent=None) -> None:
         super().__init__(parent)
         self.ctx = ctx
+        self.combat_repo = CombatAssetRepository(ctx.assets_dir / "game_data")
 
         self.setObjectName("tasks_page")
         self.setWidgetResizable(True)
@@ -86,11 +88,13 @@ class TasksPage(ScrollArea):
         cl.addWidget(self.cb_bp)
         layout.addWidget(claims_card)
 
-        # 4. Affinity Gifting + Auto-buy Card
+        # 4. Affinity Gifting + Silver City Stroll + Priority Character Card
         gift_card = CardWidget()
         gl = QVBoxLayout(gift_card)
         gl.setContentsMargins(16, 14, 16, 14)
-        gl.addWidget(SubtitleLabel("4. 自动送礼（按顺序送未满好感角色）"))
+        gl.setSpacing(8)
+        gl.addWidget(SubtitleLabel("4. 自动送礼与银城漫步（按顺序送未满好感角色）"))
+
         row_gc = QHBoxLayout()
         row_gc.addWidget(BodyLabel("每日赠送角色人数上限（默认 4 人，每人最多 3 礼）："))
         self.gift_char_limit = SpinBox()
@@ -99,6 +103,44 @@ class TasksPage(ScrollArea):
         row_gc.addWidget(self.gift_char_limit)
         row_gc.addStretch(1)
         gl.addLayout(row_gc)
+
+        row_stroll = QHBoxLayout()
+        self.cb_stroll_enabled = CheckBox("开启「银城漫步」自动同行与跳过剧情（每日上限 2 次）")
+        self.cb_stroll_enabled.setChecked(bool(getattr(ctx.profile.affinity_gift, "enable_silver_city_stroll", True)))
+        row_stroll.addWidget(self.cb_stroll_enabled)
+        row_stroll.addWidget(BodyLabel("每日次数："))
+        self.stroll_limit_spin = SpinBox()
+        self.stroll_limit_spin.setRange(1, 2)
+        self.stroll_limit_spin.setValue(max(1, min(2, int(getattr(ctx.profile.affinity_gift, "daily_stroll_limit", 2)))))
+        row_stroll.addWidget(self.stroll_limit_spin)
+        row_stroll.addStretch(1)
+        gl.addLayout(row_stroll)
+
+        row_prio = QHBoxLayout()
+        self.cb_priority_char = CheckBox("启用优先送礼 / 银城漫步目标角色（默认不勾选）")
+        prio_enabled = bool(getattr(ctx.profile.affinity_gift, "enable_priority_character", False))
+        self.cb_priority_char.setChecked(prio_enabled)
+        row_prio.addWidget(self.cb_priority_char)
+
+        self.priority_char_combo = ComboBox()
+        for ch in self.combat_repo.list_characters():
+            if ch.character_id == "sustain_generic":
+                continue
+            self.priority_char_combo.addItem(f"{ch.name} ({ch.character_id})", userData=ch.character_id)
+        saved_prio_id = str(getattr(ctx.profile.affinity_gift, "priority_character_id", "") or "")
+        if saved_prio_id:
+            for idx in range(self.priority_char_combo.count()):
+                if self.priority_char_combo.itemData(idx) == saved_prio_id:
+                    self.priority_char_combo.setCurrentIndex(idx)
+                    break
+        self.priority_char_combo.setEnabled(prio_enabled)
+        self.cb_priority_char.stateChanged.connect(
+            lambda _s: self.priority_char_combo.setEnabled(self.cb_priority_char.isChecked())
+        )
+        row_prio.addWidget(self.priority_char_combo)
+        row_prio.addStretch(1)
+        gl.addLayout(row_prio)
+
         self.cb_gift_buy = CheckBox("礼物库存不足时自动跳转商店购买（可选，默认关闭）")
         self.cb_gift_buy.setChecked(ctx.profile.affinity_gift.auto_buy_when_empty)
         gl.addWidget(self.cb_gift_buy)
@@ -145,6 +187,14 @@ class TasksPage(ScrollArea):
         p.daily_claims.claim_mail = self.cb_mail.isChecked()
         p.daily_claims.claim_battle_pass = self.cb_bp.isChecked()
         p.affinity_gift.daily_character_limit = self.gift_char_limit.value()
+        p.affinity_gift.enable_silver_city_stroll = self.cb_stroll_enabled.isChecked()
+        p.affinity_gift.daily_stroll_limit = self.stroll_limit_spin.value()
+        p.affinity_gift.enable_priority_character = self.cb_priority_char.isChecked()
+        p.affinity_gift.priority_character_id = (
+            str(self.priority_char_combo.currentData() or "")
+            if self.cb_priority_char.isChecked()
+            else str(self.priority_char_combo.currentData() or "")
+        )
         p.affinity_gift.auto_buy_when_empty = self.cb_gift_buy.isChecked()
         p.affinity_gift.daily_budget_cap = self.gift_budget.value()
         p.notification.enabled = self.cb_notif.isChecked()

@@ -443,3 +443,67 @@ def test_zzz_od_style_flash_detector_temporal_spike_and_async_watcher() -> None:
         triggers = {r.trigger for r in team.reactive_rules}
         assert "parry_flash" in triggers, f"{team.team_id} missing parry_flash"
         assert "red_flash" in triggers, f"{team.team_id} missing red_flash"
+
+
+def test_silver_city_stroll_and_priority_character_flow(monkeypatch) -> None:
+    """Verify Silver City Stroll parsers, priority character first order, and 0/2 clean exit."""
+    from sp_assistant.core.config import AffinityGiftSettings
+    from sp_assistant.tasks.affinity_gift import AffinityGiftTask
+
+    cfg = AffinityGiftSettings()
+    assert cfg.enable_silver_city_stroll is True
+    assert cfg.daily_stroll_limit == 2
+    assert cfg.enable_priority_character is False
+
+    assert AffinityGiftTask.parse_stroll_remaining("今日剩余次数 2/2") == 2
+    assert AffinityGiftTask.parse_stroll_remaining("今日剩余次数1/2") == 1
+    assert AffinityGiftTask.parse_stroll_remaining("0/2") == 0
+    assert AffinityGiftTask.parse_stroll_remaining("/2") is None
+
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=False)
+    task = AffinityGiftTask(ctx)
+
+    cind = task.combat_repo.get_character("cinderella")
+    afu = task.combat_repo.get_character("afu")
+    assert cind is not None and afu is not None
+    assert AffinityGiftTask.matches_character_name("厄什栗", cind) is True
+    assert AffinityGiftTask.matches_character_name("厄什票", cind) is True  # minor OCR typo tolerance
+    assert AffinityGiftTask.matches_character_name("灰姑娘", cind) is True
+    assert AffinityGiftTask.matches_character_name("库拉蒂", cind) is False
+    assert AffinityGiftTask.matches_character_name("阿芙", afu) is True
+
+    # Simulate priority character 'afu' at slot index 2 (after 库拉蒂, 厄什栗):
+    # Must gift & stroll 阿芙 FIRST, then continue default order for 库拉蒂 (without duplicating 阿芙!)
+    ctx.profile.affinity_gift.enable_priority_character = True
+    ctx.profile.affinity_gift.priority_character_id = "afu"
+    ctx.profile.affinity_gift.daily_character_limit = 2
+    ctx.profile.affinity_gift.enable_silver_city_stroll = True
+    ctx.profile.affinity_gift.daily_stroll_limit = 2
+
+    roster = ["库拉蒂", "厄什栗", "阿芙", "菲斯"]
+    gifted_order: list[str] = []
+    stroll_order: list[str] = []
+
+    monkeypatch.setattr(ctx, "goto_screen", lambda target, start_screen=None: [])
+    monkeypatch.setattr(ctx, "sleep", lambda sec: None)
+    monkeypatch.setattr(task, "_find_priority_character_index", lambda _prof: (2, "阿芙", False))
+    monkeypatch.setattr(task, "_focus_character_at_index", lambda idx: (roster[idx % len(roster)], False))
+
+    def _fake_gift(name: str, cur_idx: int, per_cap: int, max_c: int):
+        gifted_order.append(name)
+        task.gifts_sent[name] = 3
+        task.characters_gifted += 1
+        return True, False, False
+
+    def _fake_stroll(name: str):
+        stroll_order.append(name)
+        return True, False
+
+    monkeypatch.setattr(task, "_gift_current_character", _fake_gift)
+    monkeypatch.setattr(task, "_run_silver_city_stroll_for_current_char", _fake_stroll)
+
+    res = task.execute()
+    assert res.status.value == "success"
+    assert gifted_order == ["阿芙", "库拉蒂"]
+    assert stroll_order == ["阿芙", "库拉蒂"]
+    assert task.strolls_completed == 2

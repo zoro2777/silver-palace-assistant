@@ -89,6 +89,10 @@ affinity_gift:
   enabled: true
   daily_character_limit: 4
   gifts_per_character: 3
+  enable_silver_city_stroll: true
+  daily_stroll_limit: 2
+  enable_priority_character: false
+  priority_character_id: ""
   auto_buy_when_empty: false
   daily_budget_cap: 50000
   targets:
