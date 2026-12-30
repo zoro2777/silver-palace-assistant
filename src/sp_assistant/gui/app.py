@@ -10,6 +10,8 @@ from qfluentwidgets import FluentIcon, FluentWindow, Theme, setTheme
 
 from sp_assistant import __version__
 from sp_assistant.core.context import SPContext
+from sp_assistant.core.paths import is_frozen
+from sp_assistant.core.updater import cleanup_stale_update_staging
 from sp_assistant.gui.hotkeys import GlobalHotkeyWatcher
 from sp_assistant.gui.pages.combat_page import CombatPage
 from sp_assistant.gui.pages.dashboard_page import DashboardPage
@@ -67,6 +69,8 @@ class SilverPalaceMainWindow(FluentWindow):
 
 
 def launch_gui(instance_id: str = "01", dry_run: bool = False) -> int:
+    if is_frozen():
+        cleanup_stale_update_staging()
     app = QApplication.instance() or QApplication(sys.argv)
     setTheme(Theme.AUTO)
     win = SilverPalaceMainWindow(instance_id=instance_id, dry_run=dry_run)

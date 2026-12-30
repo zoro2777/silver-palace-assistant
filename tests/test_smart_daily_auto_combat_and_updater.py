@@ -129,20 +129,82 @@ def test_auto_squad_synthesis_and_simulation():
 
 
 def test_updater_semver_and_self_update_script_preserves_config(tmp_path: Path):
+    import subprocess
+    import sys
+
+    from sp_assistant.core.updater import cleanup_stale_update_staging
+
     assert parse_semver("v0.2.0") == (0, 2, 0)
     assert is_newer_version("v0.3.0", "0.2.0") is True
     assert is_newer_version("v0.2.0", "0.2.0") is False
     assert is_newer_version("v0.1.9", "0.2.0") is False
 
-    staged = tmp_path / "_update_staging" / "extracted"
-    staged.mkdir(parents=True)
-    (staged / "SilverPalaceAssistant.exe").write_bytes(b"fake-exe")
-    script = launch_self_updater_and_exit(staged, runtime_root=tmp_path)
+    # Use a real Chinese directory path to verify UTF-8 BOM PowerShell 5.1 compatibility!
+    app_root = tmp_path / "白银之城小助手_测试"
+    (app_root / "config" / "01").mkdir(parents=True)
+    (app_root / "config" / "01" / "profile.yml").write_text("user_custom: true\n", encoding="utf-8")
+    (app_root / "logs").mkdir(parents=True)
+    (app_root / "logs" / "old.log").write_text("keep-log\n", encoding="utf-8")
+    (app_root / "_internal" / "_internal").mkdir(parents=True)
+    (app_root / "_internal" / "old_only.dll").write_bytes(b"old-dll")
+    (app_root / "_internal" / "shared.dll").write_bytes(b"v1-dll")
+    (app_root / "_internal" / "_internal" / "nested_bug.txt").write_text("bug", encoding="utf-8")
+    (app_root / "SilverPalaceAssistant.exe").write_bytes(b"old-exe-v0.4.2")
+
+    staged = app_root / "_update_staging" / "extracted" / "SilverPalaceAssistant"
+    (staged / "_internal").mkdir(parents=True)
+    (staged / "SilverPalaceAssistant.exe").write_bytes(b"new-exe-v0.4.4")
+    (staged / "_internal" / "shared.dll").write_bytes(b"v2-dll")
+    (staged / "_internal" / "new_feature.dll").write_bytes(b"new-dll")
+    (app_root / "_update_staging" / "SilverPalaceAssistant-v0.4.4-win64.zip").write_bytes(b"zip")
+
+    script_tmp = tmp_path / "temp_scripts"
+    script = launch_self_updater_and_exit(
+        staged,
+        runtime_root=app_root,
+        relaunch=False,
+        target_pid=0,
+        script_dir=script_tmp,
+    )
     assert script.exists()
-    text = script.read_text(encoding="utf-8")
+    # Script must live OUTSIDE _update_staging and have UTF-8 BOM for PowerShell 5.1
+    assert app_root / "_update_staging" not in script.parents
+    raw = script.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    text = raw.decode("utf-8-sig")
     assert "'config'" in text
     assert "'logs'" in text
     assert "SilverPalaceAssistant.exe" in text
+
+    if sys.platform == "win32":
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+            cwd=str(script_tmp),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode == 0, proc.stderr
+        # 1. App binary & _internal mirrored cleanly (no nested _internal\_internal, old_only removed)
+        assert (app_root / "SilverPalaceAssistant.exe").read_bytes() == b"new-exe-v0.4.4"
+        assert (app_root / "_internal" / "shared.dll").read_bytes() == b"v2-dll"
+        assert (app_root / "_internal" / "new_feature.dll").read_bytes() == b"new-dll"
+        assert not (app_root / "_internal" / "old_only.dll").exists()
+        assert not (app_root / "_internal" / "_internal").exists()
+        # 2. User config & logs preserved untouched
+        assert (app_root / "config" / "01" / "profile.yml").read_text(encoding="utf-8") == "user_custom: true\n"
+        assert (app_root / "logs" / "old.log").read_text(encoding="utf-8") == "keep-log\n"
+        assert (app_root / "logs" / "updater.log").exists()
+        # 3. _update_staging (zip + extracted files) AND temp script completely deleted!
+        assert not (app_root / "_update_staging").exists()
+        assert not script.exists()
+
+    # Verify startup cleanup helper removes any leftover _update_staging
+    leftover = app_root / "_update_staging" / "junk.zip"
+    leftover.parent.mkdir(parents=True, exist_ok=True)
+    leftover.write_bytes(b"stale")
+    assert cleanup_stale_update_staging(app_root) is True
+    assert not (app_root / "_update_staging").exists()
 
     # Also validate ReleaseInfo dataclass construction
     rel = ReleaseInfo(
