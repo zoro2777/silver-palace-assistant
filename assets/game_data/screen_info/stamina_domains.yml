@@ -19,6 +19,11 @@ area_list:
     pc_rect: [1545, 38, 1720, 84]
     text: ""
     calibrated: true
+  - area_name: 精力补充加号按钮
+    id_mark: false
+    pc_rect: [1668, 46, 1706, 80]
+    text: "+"
+    calibrated: true
   - area_name: 培养目标分类
     id_mark: false
     pc_rect: [285, 300, 470, 380]

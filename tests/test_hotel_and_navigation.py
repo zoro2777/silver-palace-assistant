@@ -95,3 +95,41 @@ def test_yellow_and_red_flash_detection_and_reactions() -> None:
     assert "红光闪避反击" in summary.reactive_triggers
     red_events = [e for e in summary.events if e.rule_name == "reactive:红光闪避反击"]
     assert [e.op for e in red_events[:2]] == ["dodge", "attack"]
+
+
+def test_stamina_stabilizer_anti_crystal_guard() -> None:
+    from sp_assistant.tasks.stamina_farm import StaminaFarmTask
+
+    # Safe: explicitly mentions 稳定剂, no crystal words, qty >= 1
+    assert StaminaFarmTask.is_safe_stabilizer_selection("消耗 1 稳定剂补充 60 精力", "5") is True
+    assert StaminaFarmTask.is_safe_stabilizer_selection("消耗1稳定剂补充60精力", "") is True
+
+    # Blocked: mentions 反应釜晶体 / 晶体 / 晶石, or empty, or qty == 0
+    assert StaminaFarmTask.is_safe_stabilizer_selection("消耗 50 反应釜晶体补充 60 精力", "12598") is False
+    assert StaminaFarmTask.is_safe_stabilizer_selection("消耗 50 晶体补充 60 精力", "999") is False
+    assert StaminaFarmTask.is_safe_stabilizer_selection("消耗 1 稳定剂补充 60 精力", "0") is False
+    assert StaminaFarmTask.is_safe_stabilizer_selection("", "5") is False
+
+
+def test_daily_planner_over_100_and_chest_red_dot_detection() -> None:
+    import cv2
+    import numpy as np
+
+    from sp_assistant.game.daily_planner import (
+        detect_chest_100_ready,
+        solve_minimum_daily_plan,
+    )
+
+    plan = solve_minimum_daily_plan(210, [])
+    assert plan.will_reach_cap is True
+    assert plan.recommended_task_ids == []
+
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=True)
+    dark_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    assert detect_chest_100_ready(dark_frame, ctx.vision) is False
+
+    # Red dot on top-right of 100 gift box [344, 310, 370, 338] -> True
+    red_dot_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    red_hsv = np.full((28, 26, 3), (2, 220, 230), dtype=np.uint8)
+    red_dot_frame[310:338, 344:370] = cv2.cvtColor(red_hsv, cv2.COLOR_HSV2BGR)
+    assert detect_chest_100_ready(red_dot_frame, ctx.vision) is True

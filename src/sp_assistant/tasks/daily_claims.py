@@ -6,6 +6,7 @@ from sp_assistant.core.context import SPContext
 from sp_assistant.core.operation import NodeResult, Operation, node_from, operation_node
 from sp_assistant.core.resolution import Point
 from sp_assistant.core.vision import mask_uid_region
+from sp_assistant.game.daily_planner import claim_agenda_milestone_chests
 
 
 class DailyClaimsTask(Operation):
@@ -55,18 +56,8 @@ class DailyClaimsTask(Operation):
                 claimed_bot = self._claim_visible_agenda_buttons()
                 if claimed_top + claimed_bot > 0:
                     self.ctx.log(f"[日常领取] 已领取 {claimed_top + claimed_bot} 项每日任务活跃度")
-                # Click all 5 vertical milestone chests (20 -> 100) and dismiss reward popups
-                for chest_area in (
-                    "活跃度20宝箱",
-                    "活跃度40宝箱",
-                    "活跃度60宝箱",
-                    "活跃度80宝箱",
-                    "活跃度100宝箱",
-                ):
-                    if self.ctx.should_stop():
-                        break
-                    self.ctx.click_area("agenda_daily", chest_area, wait_sec=0.45)
-                    self.ctx.click_area("agenda_daily", "空白处关闭弹窗", wait_sec=0.25)
+                # Click all 5 vertical milestone gift boxes (100 -> 20) at calibrated left icon coordinates
+                claim_agenda_milestone_chests(self.ctx)
             self._claimed.append("agenda_daily")
         return NodeResult.ok()
 

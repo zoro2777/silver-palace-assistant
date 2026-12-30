@@ -48,33 +48,38 @@ area_list:
     calibrated: true
   - area_name: 活跃度进度宝箱区
     id_mark: false
-    pc_rect: [330, 320, 460, 780]
+    pc_rect: [290, 310, 440, 740]
     text: ""
     calibrated: true
   - area_name: 活跃度20宝箱
     id_mark: false
-    pc_rect: [360, 665, 440, 715]
+    pc_rect: [298, 658, 358, 718]
     text: "20"
     calibrated: true
   - area_name: 活跃度40宝箱
     id_mark: false
-    pc_rect: [360, 578, 440, 628]
+    pc_rect: [298, 572, 358, 632]
     text: "40"
     calibrated: true
   - area_name: 活跃度60宝箱
     id_mark: false
-    pc_rect: [360, 492, 440, 542]
+    pc_rect: [298, 485, 358, 545]
     text: "60"
     calibrated: true
   - area_name: 活跃度80宝箱
     id_mark: false
-    pc_rect: [360, 405, 440, 455]
+    pc_rect: [298, 399, 358, 459]
     text: "80"
     calibrated: true
   - area_name: 活跃度100宝箱
     id_mark: false
-    pc_rect: [360, 320, 440, 370]
+    pc_rect: [298, 312, 358, 372]
     text: "100"
+    calibrated: true
+  - area_name: 活跃度100红点区
+    id_mark: false
+    pc_rect: [344, 310, 370, 338]
+    text: ""
     calibrated: true
   - area_name: 空白处关闭弹窗
     id_mark: false

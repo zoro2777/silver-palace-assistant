@@ -13,7 +13,10 @@ import psutil
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.notifier import send_notification
 from sp_assistant.core.operation import Operation, OperationResult, OpStatus
-from sp_assistant.game.daily_planner import inspect_live_daily_activity
+from sp_assistant.game.daily_planner import (
+    claim_agenda_milestone_chests,
+    inspect_live_daily_activity,
+)
 from sp_assistant.tasks.affinity_gift import AffinityGiftTask
 from sp_assistant.tasks.daily_claims import DailyClaimsTask
 from sp_assistant.tasks.hilbert_hotel import HilbertHotelTask
@@ -133,7 +136,19 @@ def run_one_dragon(ctx: SPContext, only_tasks: list[str] | None = None) -> OneDr
     ):
         try:
             daily_plan = inspect_live_daily_activity(ctx)
-            if daily_plan.will_reach_cap:
+            already_100 = (
+                daily_plan.current_points >= daily_plan.target_points
+                or daily_plan.chest_100_ready
+            )
+            if already_100:
+                ctx.log(
+                    f"[每日智能规划] 今日活跃度已达成（{daily_plan.current_points}/{daily_plan.target_points}"
+                    + ("，左侧 100 礼盒已点亮" if daily_plan.chest_100_ready else "")
+                    + "），直接点击左侧礼盒领取奖励并跳过体力刷本"
+                )
+                claim_agenda_milestone_chests(ctx)
+                smart_skip.update({"stamina_farm", "hilbert_hotel", "affinity_gift"})
+            elif daily_plan.will_reach_cap:
                 if "hilbert_hotel" not in daily_plan.recommended_task_ids:
                     smart_skip.add("hilbert_hotel")
                     ctx.log("[每日智能规划] 无需打希尔伯特旅馆即可领满 100/100 今日活跃奖励，本次自动跳过旅馆")
@@ -141,8 +156,8 @@ def run_one_dragon(ctx: SPContext, only_tasks: list[str] | None = None) -> OneDr
                     daily_plan.current_points + daily_plan.claimable_points >= daily_plan.target_points
                     and "affinity_gift" not in daily_plan.recommended_task_ids
                 ):
-                    smart_skip.add("affinity_gift")
-                    ctx.log("[每日智能规划] 今日活跃度已达 100/100，本次自动跳过非必须的送礼步骤")
+                    smart_skip.update({"stamina_farm", "affinity_gift"})
+                    ctx.log("[每日智能规划] 当前可领取任务已足够达 100/100，本次自动跳过体力刷本与送礼")
         except Exception as exc:
             ctx.log(f"[每日智能规划] 扫描城中漫游异常，回退默认顺序执行：{exc}")
 

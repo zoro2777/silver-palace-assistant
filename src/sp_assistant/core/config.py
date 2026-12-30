@@ -57,6 +57,7 @@ class StaminaSettings(BaseModel):
     mode: Literal["character_growth", "custom"] = "character_growth"
     default_reward_multiplier: Literal[1, 2] = 2
     min_stamina_reserve: int = 20
+    allow_stabilizer_refill: bool = False
     allow_crystal_refill: bool = False
     max_runs_per_session: int = 12
     team_id: str = "auto"

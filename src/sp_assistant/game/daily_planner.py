@@ -59,6 +59,7 @@ class DailyActivityPlan:
     recommended_task_ids: list[str] = field(default_factory=list)
     extra_stamina_needed: int = 0
     will_reach_cap: bool = False
+    chest_100_ready: bool = False
     summary: str = ""
 
 
@@ -214,6 +215,46 @@ def solve_minimum_daily_plan(
     )
 
 
+def detect_chest_100_ready(frame, vision) -> bool:
+    """Detect whether the left-side 100-point gift box is lit up or carries a red notification dot."""
+    if frame is None or frame.size == 0:
+        return False
+    import cv2
+
+    # 1. Check red notification dot at top-right of the 100 gift box [344, 310, 370, 338]
+    red_lo = vision.match_hsv_ratio(frame, Rect(344, 310, 370, 338), (0, 130, 160), (12, 255, 255), min_ratio=0.04)
+    red_hi = vision.match_hsv_ratio(frame, Rect(344, 310, 370, 338), (168, 130, 160), (180, 255, 255), min_ratio=0.04)
+    if red_lo.found or red_hi.found:
+        return True
+    # 2. Check lit white/gold glow inside the 100 gift box circle [302, 318, 354, 368]
+    patch = frame[318:368, 302:354]
+    if patch.size > 0:
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        if float(hsv[:, :, 2].mean()) >= 150.0:
+            return True
+    return False
+
+
+def claim_agenda_milestone_chests(ctx: SPContext) -> int:
+    """Click the 5 vertical milestone gift boxes (100 -> 20 or 20 -> 100) on 城中漫游 and dismiss reward modals."""
+    if ctx.dry_run:
+        return 5
+    claimed = 0
+    for chest_area in (
+        "活跃度100宝箱",
+        "活跃度80宝箱",
+        "活跃度60宝箱",
+        "活跃度40宝箱",
+        "活跃度20宝箱",
+    ):
+        if ctx.should_stop():
+            break
+        ctx.click_area("agenda_daily", chest_area, wait_sec=0.55)
+        ctx.click_area("agenda_daily", "空白处关闭弹窗", wait_sec=0.35)
+        claimed += 1
+    return claimed
+
+
 def inspect_live_daily_activity(ctx: SPContext) -> DailyActivityPlan:
     """Navigate to 城中漫游, OCR current activity & full daily quest list, and build plan."""
     if ctx.dry_run:
@@ -227,7 +268,7 @@ def inspect_live_daily_activity(ctx: SPContext) -> DailyActivityPlan:
     ctx.goto_screen("agenda_daily")
     ctx.sleep(0.8)
 
-    # Read current activity number
+    # Read current activity number (can exceed 100, e.g. 210!) and check left 100 gift box glow/red-dot
     act_area = ctx.screen_registry.get_area("agenda_daily", "当前活跃度数字区")
     list_area = ctx.screen_registry.get_area("agenda_daily", "每日任务列表区")
 
@@ -238,9 +279,26 @@ def inspect_live_daily_activity(ctx: SPContext) -> DailyActivityPlan:
         m = re.search(r"(\d+)", txt)
         if m:
             val = int(m.group(1))
-            if 0 <= val <= 150:
+            if 0 <= val <= 999:
                 current_pts = val
                 break
+
+    chest_100_ready = detect_chest_100_ready(frame_top, ctx.vision)
+
+    # Fast-path: already >= 100 OR left 100 gift box is lit/has red dot -> no need to scroll!
+    if current_pts >= DAILY_ACTIVITY_CAP or chest_100_ready:
+        effective_pts = max(current_pts, DAILY_ACTIVITY_CAP)
+        plan = solve_minimum_daily_plan(effective_pts, [])
+        plan.current_points = current_pts
+        plan.chest_100_ready = chest_100_ready
+        reason_bits: list[str] = []
+        if current_pts >= DAILY_ACTIVITY_CAP:
+            reason_bits.append(f"左下角活跃度 {current_pts} >= {DAILY_ACTIVITY_CAP}")
+        if chest_100_ready:
+            reason_bits.append("左侧 100 礼盒已点亮/带红点")
+        plan.summary = f"今日活跃度已全部达成（{'，'.join(reason_bits)}），可直接点击礼盒领奖并跳过刷本！"
+        ctx.log(f"[每日智能规划] {plan.summary}")
+        return plan
 
     top_quests = parse_daily_quests_from_ocr(ctx.vision.ocr_rect(frame_top, list_area.rect))
 
@@ -263,5 +321,6 @@ def inspect_live_daily_activity(ctx: SPContext) -> DailyActivityPlan:
             merged[q.title] = q
 
     plan = solve_minimum_daily_plan(current_pts, list(merged.values()))
+    plan.chest_100_ready = chest_100_ready
     ctx.log(f"[每日智能规划] {plan.summary}")
     return plan

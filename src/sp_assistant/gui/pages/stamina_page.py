@@ -123,9 +123,14 @@ class StaminaPage(ScrollArea):
         btn_apply_mult = PushButton("批量套用默认倍率")
         btn_apply_mult.clicked.connect(self._apply_default_multiplier_to_all)
 
+        self.stabilizer_cb = CheckBox("精力不足时使用稳定剂补充（默认关闭，绝不消耗反应釜晶体）")
+        self.stabilizer_cb.setChecked(bool(getattr(self.ctx.profile.stamina, "allow_stabilizer_refill", False)))
+        self.stabilizer_cb.stateChanged.connect(self._on_stabilizer_toggled)
+
         helper_layout.addWidget(BodyLabel("培养角色："))
         helper_layout.addWidget(self.char_combo)
         helper_layout.addWidget(btn_add_char)
+        helper_layout.addWidget(self.stabilizer_cb)
         helper_layout.addStretch(1)
         helper_layout.addWidget(btn_apply_mult)
         layout.addWidget(helper_card)
@@ -322,6 +327,19 @@ class StaminaPage(ScrollArea):
         self._refresh_plan_table()
         self.plan_changed.emit()
 
+    def _on_stabilizer_toggled(self) -> None:
+        if self._loading_ui:
+            return
+        enabled = self.stabilizer_cb.isChecked()
+        self.ctx.profile.stamina.allow_stabilizer_refill = enabled
+        self.ctx.profile.stamina.allow_crystal_refill = False
+        self.ctx.save_profile()
+        InfoBar.info(
+            "精力补充设置已更新",
+            "已开启稳定剂补充（仍严格禁止消耗反应釜晶体）" if enabled else "已关闭自动补充精力，精力不足时将自动跳过刷本",
+            parent=self,
+        )
+
     def _on_domain_row_changed(self, domain_id: str) -> None:
         if self._loading_ui:
             return
@@ -412,6 +430,8 @@ class StaminaPage(ScrollArea):
         st.mode = self.selected_mode()
         st.default_reward_multiplier = self._current_multiplier()
         st.max_runs_per_session = self.max_runs_spin.value()
+        st.allow_stabilizer_refill = self.stabilizer_cb.isChecked()
+        st.allow_crystal_refill = False
         self._sync_all_custom_targets_from_ui()
         self.ctx.save_profile()
         self._update_enabled_summary()
