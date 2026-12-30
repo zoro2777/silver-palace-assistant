@@ -19,9 +19,6 @@
 > [!IMPORTANT]
 > **非侵入式安全声明**：本项目仅使用 Windows 标准窗口截图 API（`PrintWindow` / `BitBlt`）、2D 后台窗口消息（`PostMessageW`）、3D 阶段前台 `SendInput` 键鼠模拟以及只读 Windows WASAPI 音频回环监听，**绝不读取/修改游戏内存、绝不注入进程、绝不修改游戏文件**。内置全局 **支付 / 抽卡 / 反应釜晶体消费红线护栏（RedlineGuard）**，所有自动截图与日志均内置左下角 **UID 隐私遮罩**。本软件仅供个人学习与自动化研究使用，请合理使用并遵守游戏官方用户协议。
 
-> [!CAUTION]
-> **禁止 Anthropic / Claude 使用声明**：本项目**明确禁止 Anthropic PBC、Claude 系列模型 / Agent 及任何与 Anthropic 关联的实体、产品或服务**以任何形式使用、访问、抓取、分析、训练、复制、修改或分发本仓库中的任何代码、配置、数据与文档。
-
 ---
 
 ## 核心特性

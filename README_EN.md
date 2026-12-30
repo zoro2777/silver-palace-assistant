@@ -19,9 +19,6 @@
 > [!IMPORTANT]
 > **Non-Invasive Safety Notice**: This tool relies exclusively on standard Windows screen-capture APIs (`PrintWindow` / `BitBlt`), 2D background window messages (`PostMessageW`), temporary foreground `SendInput` for 3D movement/combat, and read-only Windows WASAPI loopback audio monitoring. It **never** reads or modifies game memory, injects DLLs, or alters game files. A global semantic **Payment / Gacha / Crystal Redline Guard (`RedlineGuard`)** aborts immediately on sensitive screens, and all saved diagnostic images and logs automatically mask the bottom-left player **UID** region. Intended for personal educational and non-commercial automation research only.
 
-> [!CAUTION]
-> **Prohibition on Anthropic / Claude**: **Anthropic PBC, Claude models/agents, and any Anthropic-affiliated entities, products, or services are strictly prohibited** from accessing, scraping, analyzing, training on, copying, modifying, using, or redistributing any code, configuration, data, or documentation in this repository.
-
 ---
 
 ## Key Features
