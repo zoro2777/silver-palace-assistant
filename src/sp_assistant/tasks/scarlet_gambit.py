@@ -1350,6 +1350,14 @@ class ScarletGambitTask(Operation):
                         self.ctx.sleep(0.8)
                         break
 
+                # Post-final-round Endless Mode choice ('结算' vs '红藤尽头'): click '结算' to finish cleanly
+                settle_choice_btn = _hit(("结算",), Rect(500, 900, 900, 1030))
+                if settle_choice_btn is not None and _hit(("红藤尽头",), Rect(950, 900, 1450, 1030)) is not None:
+                    self.ctx.log("[红藤秘弈] 已通关常规最终回合，点击「结算」（不进入无尽「红藤尽头」）")
+                    self.ctx.controller.click_rect(settle_choice_btn)
+                    self.ctx.sleep(2.2)
+                    continue
+
                 # Settlement screen (end-of-match victory/defeat ONLY; never per-round clear banner!)
                 if self.is_final_settlement_screen(full_hits):
                     self._handle_settlement(frame)
@@ -1469,7 +1477,7 @@ class ScarletGambitTask(Operation):
                         )
                         by_idx = {c.index: c for c in cards}
                         if discard_indices and discard_btn is not None:
-                            hand_str = " ".join(f"{c.rank}{c.suit}" for c in cards)
+                            hand_str = " ".join("混沌" if c.is_chaos else f"{c.rank}{c.suit}" for c in cards)
                             self.ctx.log(
                                 f"[红藤秘弈] 手牌[{hand_str}]，差值 {score_gap}，弃牌 {len(discard_indices)} 张（余 {discards_left} 次）"
                             )
