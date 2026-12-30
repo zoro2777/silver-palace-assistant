@@ -252,6 +252,32 @@ def test_scarlet_gambit_poker_solver_and_one_dragon_integration():
     assert ScarletGambitTask._classify_card_suit(_solid_card_frame((130, 155, 65)), rank_r) == "C"  # Teal Feather
     assert ScarletGambitTask._classify_card_suit(_solid_card_frame((140, 85, 50)), rank_r) == "S"   # Navy Star
 
+    # 5c. Per-round victory banner ('竞秘成功' + '剩余出牌次数' + '点击空白处继续') must NOT trigger final settlement!
+    round_clear_banner = [
+        ("胜利奖励", 0.99, Rect(1286, 586, 1403, 619)),
+        ("竞秘成功", 0.99, Rect(893, 180, 1027, 222)),
+        ("剩余出牌次数", 0.99, Rect(760, 520, 920, 550)),
+        ("回合2/10", 0.99, Rect(394, 562, 499, 597)),
+        ("点击空白处继续", 1.00, Rect(880, 952, 1041, 987)),
+    ]
+    assert ScarletGambitTask.is_final_settlement_screen(round_clear_banner) is False
+
+    final_victory_screen = [
+        ("竞秘成功", 0.99, Rect(893, 180, 1027, 222)),
+        ("获得道具", 0.99, Rect(914, 393, 1007, 421)),
+        ("跳过", 1.00, Rect(679, 973, 734, 1006)),
+        ("领取奖励", 1.00, Rect(1168, 974, 1261, 1005)),
+    ]
+    assert ScarletGambitTask.is_final_settlement_screen(final_victory_screen) is True
+
+    final_defeat_screen = [
+        ("竞秘失败", 0.99, Rect(895, 183, 1028, 220)),
+        ("无可领取的竞秘奖励", 0.99, Rect(868, 650, 1053, 676)),
+        ("退出", 1.00, Rect(680, 975, 732, 1006)),
+        ("重新挑战", 1.00, Rect(1168, 974, 1263, 1005)),
+    ]
+    assert ScarletGambitTask.is_final_settlement_screen(final_defeat_screen) is True
+
     # 6. End-to-end One-Dragon Dry-Run with Scarlet Gambit enabled
     ctx = SPContext(dry_run=True)
     ctx.profile.scarlet_gambit.enabled = True

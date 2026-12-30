@@ -357,17 +357,20 @@ class ScarletGambitTask(Operation):
             cost = cost_candidates[0][1]
 
             # Classify category strictly:
-            # 1. Informants (知情者) carry rarity badges ('普通'/'罕见'/'稀有'/'至高') or '知情者'/'当前可信度'
-            # 2. Drinks (拉格/饮品) upgrade a hand type ('拉格' or '提升...等级')
-            # 3. Wax seals (火漆印章) modify cards ('火漆'/'印章'/'印记'/'选定传闻')
-            if any(k in joined for k in ("普通", "罕见", "稀有", "至高", "知情者", "当前可信度")):
-                category = "informant"
-            elif any(k in joined for k in ("拉格", "饮品", "手牌等级", "牌型等级", "升级")) or (
+            # 1. Drinks (拉格/饮品) upgrade a hand type ('拉格' or '提升...等级')
+            # 2. Wax seals (火漆印章) modify cards ('火漆'/'印章'/'印记'/'选定传闻'/'转换为')
+            # 3. Informants (知情者) carry rarity badges or passive scoring text ('计分时'/'打出的传闻'/'可信度')
+            if any(k in joined for k in ("拉格", "饮品", "手牌等级", "牌型等级", "升级")) or (
                 "提升" in joined and "等级" in joined
             ):
                 category = "drink"
-            elif any(k in joined for k in ("火漆", "印章", "印记", "选定传闻", "摧毁", "变为")):
+            elif any(k in joined for k in ("火漆", "印章", "印记", "选定传闻", "摧毁", "变为", "转换为")):
                 category = "wax_seal"
+            elif any(
+                k in joined
+                for k in ("普通", "罕见", "稀有", "至高", "知情者", "当前可信度", "计分时", "打出的传闻", "可信度")
+            ):
+                category = "informant"
             else:
                 category = "other"
 
@@ -428,6 +431,34 @@ class ScarletGambitTask(Operation):
             else:
                 blocked_names.add(pick.name)
 
+    @classmethod
+    def is_final_settlement_screen(cls, full_hits: list[tuple[str, float, Rect]]) -> bool:
+        """Return True ONLY for end-of-match settlement screens (never for per-round victory banners).
+
+        Per-round clear banners also display '竞秘成功', alongside '剩余出牌次数' / '胜利奖励' / '点击空白处继续'.
+        Final match settlement displays bottom-bar buttons ('跳过'/'领取奖励'/'退出'/'重新挑战') or '竞秘失败'/'获得道具'.
+        """
+        compacts = [(t.replace(" ", ""), r) for t, _, r in full_hits]
+        if any(
+            any(k in c for k in ("点击空白处继续", "剩余出牌次数", "胜利奖励", "桌边服务", "下一回合"))
+            for c, _ in compacts
+        ):
+            return False
+
+        bottom_bar = Rect(400, 860, 1600, 1050)
+        has_bottom_settlement_btn = any(
+            bottom_bar.x1 <= r.center.x <= bottom_bar.x2
+            and bottom_bar.y1 <= r.center.y <= bottom_bar.y2
+            and any(k in c for k in ("跳过并退出", "跳过", "领取奖励", "返回大厅", "退出", "重新挑战"))
+            for c, r in compacts
+        )
+        if has_bottom_settlement_btn:
+            return True
+        if any(any(k in c for k in ("竞秘失败", "无可领取")) for c, _ in compacts):
+            return True
+        has_victory = any("竞秘成功" in c or "竞秘胜利" in c for c, _ in compacts)
+        has_loot = any("获得道具" in c for c, _ in compacts)
+        return has_victory and has_loot
     def _find_ocr_button(self, frame: np.ndarray, keywords: tuple[str, ...], roi: Rect | None = None) -> Rect | None:
         hits = self.ctx.vision.ocr_rect(frame, roi) if roi is not None else self.ctx.vision.ocr_text(frame)
         for text, _conf, rect in hits:
@@ -691,13 +722,8 @@ class ScarletGambitTask(Operation):
                         self.ctx.sleep(0.8)
                         break
 
-                # Settlement screen (victory, defeat, or reward choice)
-                if (
-                    _hit(
-                        ("跳过并退出", "领取奖励", "返回大厅", "竞秘失败", "竞秘成功", "竞秘胜利", "重新挑战", "无可领取")
-                    )
-                    is not None
-                ):
+                # Settlement screen (end-of-match victory/defeat ONLY; never per-round clear banner!)
+                if self.is_final_settlement_screen(full_hits):
                     self._handle_settlement(frame)
                     break
 
