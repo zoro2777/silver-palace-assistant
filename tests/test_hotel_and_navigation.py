@@ -133,3 +133,129 @@ def test_daily_planner_over_100_and_chest_red_dot_detection() -> None:
     red_hsv = np.full((28, 26, 3), (2, 220, 230), dtype=np.uint8)
     red_dot_frame[310:338, 344:370] = cv2.cvtColor(red_hsv, cv2.COLOR_HSV2BGR)
     assert detect_chest_100_ready(red_dot_frame, ctx.vision) is True
+
+
+def test_affinity_gift_parsers_and_defaults() -> None:
+    from sp_assistant.core.config import AffinityGiftSettings
+    from sp_assistant.tasks.affinity_gift import AffinityGiftTask
+
+    cfg = AffinityGiftSettings()
+    assert cfg.auto_buy_when_empty is False
+    assert cfg.daily_character_limit == 4
+    assert cfg.gifts_per_character == 3
+
+    assert AffinityGiftTask.parse_char_quota_and_selected("0/3 (+0)") == (0, 3, 0)
+    assert AffinityGiftTask.parse_char_quota_and_selected("3 /3 (+0)") == (3, 3, 0)
+    assert AffinityGiftTask.parse_daily_remaining("①今日可赠送：6") == 6
+    assert AffinityGiftTask.parse_daily_remaining("今日可赠送：0") == 0
+    assert AffinityGiftTask.parse_daily_remaining("今日可赠送：33") == 3
+    assert AffinityGiftTask.parse_gift_slot_badge("1/3") == (1, 3)
+    assert AffinityGiftTask.parse_gift_slot_badge("1/1") == (1, 1)
+    assert AffinityGiftTask.parse_gift_slot_badge("22") == (0, 22)
+    assert AffinityGiftTask.is_affinity_maxed_text("默契等级 10 MAX") is True
+    assert AffinityGiftTask.is_affinity_maxed_text("默契等级 5 (982/1500)") is False
+
+
+def test_stamina_multiplier_resolution_and_safe_defaults() -> None:
+    from sp_assistant.core.config import ConfigManager
+    from sp_assistant.tasks.stamina_farm import StaminaFarmTask
+
+    # >= 60 -> 2x; 30 <= stamina < 60 -> 1x; single-only domain -> 1x
+    assert StaminaFarmTask.resolve_claim_multiplier(240, 30, 60, 2) == 2
+    assert StaminaFarmTask.resolve_claim_multiplier(60, 30, 60, 2) == 2
+    assert StaminaFarmTask.resolve_claim_multiplier(59, 30, 60, 2) == 1
+    assert StaminaFarmTask.resolve_claim_multiplier(45, 30, 60, 2) == 1
+    assert StaminaFarmTask.resolve_claim_multiplier(30, 30, 60, 2) == 1
+    assert StaminaFarmTask.resolve_claim_multiplier(15, 30, 60, 2, allow_stabilizer_refill=False) == 1
+    assert StaminaFarmTask.resolve_claim_multiplier(15, 30, 60, 2, allow_stabilizer_refill=True) == 2
+    assert StaminaFarmTask.resolve_claim_multiplier(120, 60, 60, 2) == 1
+    assert StaminaFarmTask.resolve_claim_multiplier(120, 30, 60, 1) == 1
+
+    # Verify default profile template has both refill and gift auto-buy safely OFF
+    profile = ConfigManager(PROJECT_ROOT, instance_id="__nonexistent_default_check__").load()
+    assert profile.stamina.allow_stabilizer_refill is False
+    assert profile.stamina.allow_crystal_refill is False
+    assert profile.affinity_gift.auto_buy_when_empty is False
+    assert profile.affinity_gift.daily_character_limit == 4
+
+
+def test_stamina_farm_multi_run_adaptive_multiplier_and_clean_exit(monkeypatch) -> None:
+    """Verify 95 stamina (runs=3, refill OFF): Run1=2x(->35) -> Run2=1x(->5) -> 退出历练 (no Run3)."""
+    from sp_assistant.core.config import CustomDomainTarget
+    from sp_assistant.tasks.stamina_farm import StaminaFarmTask
+
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=False)
+    ctx.profile.stamina.mode = "custom"
+    ctx.profile.stamina.allow_stabilizer_refill = False
+    ctx.profile.stamina.custom_targets = [
+        CustomDomainTarget(domain_id="exp_domain", runs=3, reward_multiplier=2, enabled=True)
+    ]
+
+    task = StaminaFarmTask(ctx)
+    live_stamina = [95]
+    clicks: list[tuple[str, str]] = []
+    claimed_multipliers: list[int] = []
+
+    monkeypatch.setattr(ctx, "goto_screen", lambda target, start_screen=None: [])
+    monkeypatch.setattr(ctx, "sleep", lambda sec: None)
+
+    def _fake_click_area(screen_key: str, area_name: str, wait_sec: float = 0.35) -> None:
+        clicks.append((screen_key, area_name))
+
+    monkeypatch.setattr(ctx, "click_area", _fake_click_area)
+    monkeypatch.setattr(task, "_read_current_stamina", lambda: (live_stamina[0], 240))
+    monkeypatch.setattr(task, "_click_domain_go_button", lambda domain, mode: True)
+    monkeypatch.setattr(task, "_approach_and_open_reward_beacon", lambda: True)
+    monkeypatch.setattr(ctx.controller, "key_press", lambda *a, **kw: None)
+    monkeypatch.setattr(ctx.controller, "capture", lambda: __import__("numpy").zeros((1080, 1920, 3), dtype=__import__("numpy").uint8))
+    monkeypatch.setattr(ctx.vision, "find_text", lambda *a, **kw: type("H", (), {"found": True, "center": None})())
+    monkeypatch.setattr(ctx.vision, "ocr_rect", lambda *a, **kw: [])
+
+    from sp_assistant.combat import engine as combat_engine
+
+    monkeypatch.setattr(combat_engine.AutoBattleOperator, "run_live", lambda self, **kw: None)
+
+    def _fake_claim(multiplier: int, claim_area: str, mult_label: str, domain=None):
+        claimed_multipliers.append(multiplier)
+        cost = 60 if multiplier == 2 else 30
+        live_stamina[0] = max(0, live_stamina[0] - cost)
+        return True, multiplier
+
+    monkeypatch.setattr(task, "_claim_reward_and_verify", _fake_claim)
+    monkeypatch.setattr(
+        "sp_assistant.tasks.stamina_farm.detect_live_squad",
+        lambda _ctx, _repo: ["cinderella", "afu", "kulaidi", "cynthia_ii"],
+    )
+
+    res = task.execute()
+    assert res.status.value == "success"
+    assert claimed_multipliers == [2, 1]
+    assert live_stamina[0] == 5
+    assert task._completed_runs == 2
+    assert ("stamina_domains", "再次挑战按钮") in clicks
+    assert clicks.count(("stamina_domains", "再次挑战按钮")) == 1
+    assert ("stamina_domains", "退出副本按钮") in clicks
+
+
+def test_stamina_farm_skips_before_entering_when_below_min(monkeypatch) -> None:
+    """Verify <30 stamina with stabilizer refill OFF skips before entering any domain."""
+    from sp_assistant.core.config import CustomDomainTarget
+    from sp_assistant.tasks.stamina_farm import StaminaFarmTask
+
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=False)
+    ctx.profile.stamina.mode = "custom"
+    ctx.profile.stamina.allow_stabilizer_refill = False
+    ctx.profile.stamina.custom_targets = [
+        CustomDomainTarget(domain_id="exp_domain", runs=2, reward_multiplier=2, enabled=True)
+    ]
+
+    task = StaminaFarmTask(ctx)
+    visited: list[str] = []
+    monkeypatch.setattr(ctx, "goto_screen", lambda target, start_screen=None: visited.append(target) or [])
+    monkeypatch.setattr(ctx, "sleep", lambda sec: None)
+    monkeypatch.setattr(task, "_read_current_stamina", lambda: (7, 240))
+
+    res = task.execute()
+    assert res.status.value == "skipped"
+    assert task._completed_runs == 0
+    assert visited == ["stamina_domains", "main_menu"]

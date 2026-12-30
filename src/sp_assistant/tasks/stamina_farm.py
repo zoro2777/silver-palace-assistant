@@ -47,19 +47,42 @@ class StaminaFarmTask(Operation):
         self._last_known_stamina: int | None = None
 
     def _read_current_stamina(self) -> tuple[int, int] | None:
-        """Read live current/max stamina (e.g. 22/240) from the top-right bar on 待办事项·历练."""
+        """Read live current/max stamina (e.g. 22/240) from the top-right bar (历练 / 领奖 / 结算页)."""
         if self.ctx.dry_run:
             return (240, 240)
         area = self.ctx.screen_registry.get_area("stamina_domains", "精力显示区域")
         safe = mask_uid_region(self.ctx.controller.capture())
-        hits = self.ctx.vision.ocr_rect(safe, area.rect)
-        joined = " ".join(t.replace(" ", "") for t, _, _ in hits)
-        m = re.search(r"(\d+)\s*/\s*(\d+)", joined)
-        if m:
-            cur, cap = int(m.group(1)), int(m.group(2))
-            self._last_known_stamina = cur
-            return cur, cap
+        for rect in (area.rect, Rect(1420, 15, 1880, 110)):
+            hits = self.ctx.vision.ocr_rect(safe, rect)
+            joined = " ".join(t.replace(" ", "") for t, _, _ in hits)
+            for m in re.finditer(r"(\d+)\s*/\s*(\d+)", joined):
+                cur, cap = int(m.group(1)), int(m.group(2))
+                if 0 <= cur <= 999 and 100 <= cap <= 999:
+                    self._last_known_stamina = cur
+                    return cur, cap
         return None
+
+    @staticmethod
+    def resolve_claim_multiplier(
+        current_stamina: int | None,
+        cost_1x: int,
+        cost_2x: int,
+        preferred_multiplier: int = 2,
+        allow_stabilizer_refill: bool = False,
+    ) -> int:
+        """Choose 2x when stamina >= cost_2x (e.g. >=60), 1x when cost_1x <= stamina < cost_2x (30~59)."""
+        if cost_2x <= cost_1x:
+            return 1
+        if current_stamina is None:
+            return 2 if preferred_multiplier == 2 else 1
+        if current_stamina >= cost_2x:
+            return 2 if preferred_multiplier == 2 else 1
+        if current_stamina >= cost_1x:
+            return 1
+        # Stamina < cost_1x: only keep 2x if stabilizer refill is enabled (+60 brings it >= 60)
+        if allow_stabilizer_refill and preferred_multiplier == 2:
+            return 2
+        return 1
 
     @classmethod
     def is_safe_stabilizer_selection(cls, desc_text: str, qty_text: str = "") -> bool:
@@ -77,19 +100,19 @@ class StaminaFarmTask(Operation):
                 return False
         return True
 
-    def _try_refill_with_stabilizer(self, needed_stamina: int) -> tuple[bool, int | None]:
-        """Optionally refill stamina using ONLY 稳定剂 (Stabilizer). NEVER spends 反应釜晶体!"""
+    def _complete_open_stabilizer_refill_modal(self) -> bool:
+        """Handle an ALREADY-OPEN 「精力补充」 modal using ONLY 稳定剂 (Triple Anti-Crystal Guard!).
+
+        Used both from the stamina '+' button AND when clicking 「领取奖励」 in-domain pops up 精力补充.
+        """
         cfg = self.ctx.profile.stamina
         if not getattr(cfg, "allow_stabilizer_refill", False):
-            return False, self._last_known_stamina
+            self.ctx.log("[体力] 🛑 弹出精力补充界面但未开启稳定剂补充，点击取消（严禁消耗反应釜晶体）")
+            self.ctx.controller.click(self.REFILL_CANCEL_BTN)
+            self.ctx.sleep(0.6)
+            return False
         if self.ctx.dry_run:
-            return True, max(needed_stamina, 60)
-
-        before = self._read_current_stamina()
-        before_cur = before[0] if before is not None else 0
-
-        self.ctx.log("[体力] 精力不足且已开启「稳定剂补充」，打开精力补充弹窗（严格禁止消耗反应釜晶体）")
-        self.ctx.click_area("stamina_domains", "精力补充加号按钮", wait_sec=1.0)
+            return True
 
         # Explicitly click left 稳定剂 icon (NEVER touch the right 反应釜晶体 icon!)
         self.ctx.controller.click(self.REFILL_STABILIZER_ICON)
@@ -106,7 +129,7 @@ class StaminaFarmTask(Operation):
             )
             self.ctx.controller.click(self.REFILL_CANCEL_BTN)
             self.ctx.sleep(0.6)
-            return False, before_cur
+            return False
 
         self.ctx.log(f"[体力] 已核验选中稳定剂（{desc_txt}，库存={qty_txt or '?'}），点击第 1 步确认")
         self.ctx.controller.click(self.REFILL_CONFIRM_BTN)
@@ -122,19 +145,52 @@ class StaminaFarmTask(Operation):
                 )
                 self.ctx.controller.click(self.REFILL_STEP2_CANCEL_BTN)
                 self.ctx.sleep(0.6)
-                return False, before_cur
+                return False
             self.ctx.log(f"[体力] 二级弹窗核验通过（{step2_txt}），点击确认消耗 1 瓶稳定剂")
             self.ctx.controller.click(self.REFILL_STEP2_CONFIRM_BTN)
             self.ctx.sleep(1.2)
 
-        # Dismiss any reward toast ("点击空白处关闭") or residual modal cleanly
-        post_modal = mask_uid_region(self.ctx.controller.capture())
-        if self.ctx.vision.find_text(post_modal, Rect(740, 820, 1180, 1020), "点击空白处关闭", lcs_threshold=0.6).found:
-            self.ctx.controller.click(Point(960, 880))
-            self.ctx.sleep(0.6)
-        elif self.ctx.vision.find_text(post_modal, Rect(440, 240, 740, 380), "精力补充", lcs_threshold=0.6).found:
-            self.ctx.controller.key_press("esc", hold_sec=0.06)
-            self.ctx.sleep(0.6)
+        # Dismiss any reward toast ("点击空白处关闭") or residual 精力补充 modal (use Cancel, NEVER Esc!)
+        for _ in range(2):
+            post_modal = mask_uid_region(self.ctx.controller.capture())
+            if self.ctx.vision.find_text(post_modal, Rect(740, 820, 1180, 1020), "点击空白处关闭", lcs_threshold=0.6).found:
+                self.ctx.controller.click(Point(960, 880))
+                self.ctx.sleep(0.6)
+                continue
+            if self.ctx.vision.find_text(post_modal, Rect(440, 240, 740, 380), "精力补充", lcs_threshold=0.6).found:
+                self.ctx.controller.click(self.REFILL_CANCEL_BTN)
+                self.ctx.sleep(0.6)
+                continue
+            break
+
+        if self._last_known_stamina is not None:
+            self._last_known_stamina += 60
+        return True
+
+    def _is_refill_modal_open(self) -> bool:
+        if self.ctx.dry_run:
+            return False
+        safe = mask_uid_region(self.ctx.controller.capture())
+        hits = self.ctx.vision.ocr_rect(safe, Rect(440, 240, 840, 390))
+        txt = " ".join(t for t, _, _ in hits)
+        return "精力补充" in txt or "选择精力补充方式" in txt
+
+    def _try_refill_with_stabilizer(self, needed_stamina: int) -> tuple[bool, int | None]:
+        """Optionally refill stamina using ONLY 稳定剂 (Stabilizer). NEVER spends 反应釜晶体!"""
+        cfg = self.ctx.profile.stamina
+        if not getattr(cfg, "allow_stabilizer_refill", False):
+            return False, self._last_known_stamina
+        if self.ctx.dry_run:
+            return True, max(needed_stamina, 60)
+
+        before = self._read_current_stamina()
+        before_cur = before[0] if before is not None else 0
+
+        self.ctx.log("[体力] 精力不足且已开启「稳定剂补充」，打开精力补充弹窗（严格禁止消耗反应釜晶体）")
+        self.ctx.click_area("stamina_domains", "精力补充加号按钮", wait_sec=1.0)
+
+        if not self._complete_open_stabilizer_refill_modal():
+            return False, before_cur
 
         after = self._read_current_stamina()
         after_cur = after[0] if after is not None else before_cur
@@ -188,6 +244,7 @@ class StaminaFarmTask(Operation):
         stamina_info = self._read_current_stamina()
         if stamina_info is not None:
             cur_s, max_s = stamina_info
+            self._last_known_stamina = cur_s
             self.ctx.log(
                 f"[体力] 扫描当前精力：{cur_s}/{max_s}（首个目标最低需 {min_cost} 点，目标倍率需 {desired_cost} 点）"
             )
@@ -337,13 +394,7 @@ class StaminaFarmTask(Operation):
         item = self.plan[self._plan_idx]
         self._plan_idx += 1
         cfg = self.ctx.profile.stamina
-        mult_label = "双倍领取" if item.reward_multiplier == 2 else "单倍领取"
-        claim_area = "双倍领奖按钮" if item.reward_multiplier == 2 else "单倍领奖按钮"
-
-        self.ctx.log(
-            f"[体力] 开始刷取：{item.domain_name} ×{item.runs} 次（{mult_label} | 原因：{item.reason}）"
-        )
-
+        allow_refill = getattr(cfg, "allow_stabilizer_refill", False)
         domain = self.catalog.get_domain(item.domain_id)
         if domain is None:
             self.ctx.log(f"[体力] 未知副本 ID：{item.domain_id}，跳过")
@@ -356,23 +407,32 @@ class StaminaFarmTask(Operation):
         st_check = self._read_current_stamina()
         if st_check is not None:
             cur_s, max_s = st_check
+            self._last_known_stamina = cur_s
             if cur_s < domain.stamina_cost_1x:
-                if getattr(cfg, "allow_stabilizer_refill", False):
+                if allow_refill:
                     ok_ref, new_cur = self._try_refill_with_stabilizer(domain.stamina_cost_1x)
                     cur_s = new_cur if new_cur is not None else cur_s
                     if not ok_ref or cur_s < domain.stamina_cost_1x:
                         self.ctx.log(f"[体力] 当前精力 {cur_s}/{max_s} 不足，结束后续刷本")
                         return NodeResult.ok("all_done", completed_runs=self._completed_runs)
                 else:
-                    self.ctx.log(f"[体力] 当前精力 {cur_s}/{max_s} 不足（最低需 {domain.stamina_cost_1x}），结束后续刷本")
-                    return NodeResult.ok("all_done", completed_runs=self._completed_runs)
-            elif item.reward_multiplier == 2 and cur_s < domain.stamina_cost_2x:
-                if not getattr(cfg, "allow_stabilizer_refill", False):
                     self.ctx.log(
-                        f"[体力] 当前精力 {cur_s}/{max_s} 不足双倍 ({domain.stamina_cost_2x})，自动降级为单倍 ({domain.stamina_cost_1x})"
+                        f"[体力] 刷本前检测到当前精力 {cur_s}/{max_s} 不足（最低需 {domain.stamina_cost_1x}），结束刷本任务"
                     )
-                    mult_label = "单倍领取"
-                    claim_area = "单倍领奖按钮"
+                    return NodeResult.ok("all_done", completed_runs=self._completed_runs)
+
+        init_mult = self.resolve_claim_multiplier(
+            self._last_known_stamina,
+            domain.stamina_cost_1x,
+            domain.stamina_cost_2x,
+            item.reward_multiplier,
+            allow_stabilizer_refill=allow_refill,
+        )
+        init_label = "双倍领取" if init_mult == 2 else "单倍领取"
+        self.ctx.log(
+            f"[体力] 开始刷取：{item.domain_name} ×{item.runs} 次"
+            f"（当前精力≈{self._last_known_stamina} → 预计{init_label} | 原因：{item.reason}）"
+        )
 
         if not self._click_domain_go_button(domain, cfg.mode):
             self.ctx.log(f"[体力] 未找到副本「{domain.screen_tab_text}」的前往按钮，跳过本目标")
@@ -382,13 +442,27 @@ class StaminaFarmTask(Operation):
             )
 
         if not self.ctx.dry_run:
-            # 1. Click 快速移动 on map sidebar -> wait teleport -> 0.25s W + F -> click 进入历练
+            # 1. Click 快速移动 on map sidebar -> wait teleport -> verify 进入历练 screen actually opens!
             self.ctx.click_area("stamina_domains", "大地图快速移动按钮", wait_sec=5.5)
-            self.ctx.controller.key_press("w", hold_sec=0.28)
-            self.ctx.sleep(0.25)
-            self.ctx.controller.key_press("f", hold_sec=0.08)
-            self.ctx.sleep(1.5)
-            self.ctx.click_area("stamina_domains", "进入历练按钮", wait_sec=3.5)
+            enter_btn_area = self.ctx.screen_registry.get_area("stamina_domains", "进入历练按钮")
+            entered_prep = False
+            for attempt in range(4):
+                if self.ctx.should_stop():
+                    break
+                if attempt > 0:
+                    self.ctx.controller.key_press("w", hold_sec=0.35)
+                else:
+                    self.ctx.controller.key_press("w", hold_sec=0.28)
+                self.ctx.sleep(0.25)
+                self.ctx.controller.key_press("f", hold_sec=0.08)
+                self.ctx.sleep(1.5)
+                chk = mask_uid_region(self.ctx.controller.capture())
+                if self.ctx.vision.find_text(chk, enter_btn_area.rect, "进入历练", lcs_threshold=0.5).found:
+                    entered_prep = True
+                    break
+            if not entered_prep:
+                self.ctx.log("[体力] ⚠ 未能打开「进入历练」确认页，补点进入历练区域尝试进入")
+            self.ctx.click_area("stamina_domains", "进入历练按钮", wait_sec=4.0)
 
         self.ctx.current_screen = "battle"
         battle_op = AutoBattleOperator(
@@ -453,20 +527,114 @@ class StaminaFarmTask(Operation):
                 self.ctx.current_screen = "world"
                 break
 
-            claimed_ok = self._claim_reward_and_verify(item.reward_multiplier, claim_area, mult_label)
+            # Refresh live stamina right before claiming reward to pick 2x (>=60) vs 1x (30~59) accurately
+            pre_claim_st = self._read_current_stamina()
+            if pre_claim_st is not None:
+                self._last_known_stamina = pre_claim_st[0]
+            cur_before_claim = self._last_known_stamina
+            eff_mult = self.resolve_claim_multiplier(
+                cur_before_claim,
+                domain.stamina_cost_1x,
+                domain.stamina_cost_2x,
+                item.reward_multiplier,
+                allow_stabilizer_refill=allow_refill,
+            )
+            eff_claim_area = "双倍领奖按钮" if eff_mult == 2 else "单倍领奖按钮"
+            eff_mult_label = "双倍领取" if eff_mult == 2 else "单倍领取"
+            self.ctx.log(
+                f"[体力] 战后领奖前精力={cur_before_claim}（单倍={domain.stamina_cost_1x} / 双倍={domain.stamina_cost_2x}）"
+                f"→ 选择 {eff_mult_label}"
+            )
+
+            claimed_ok, actual_mult = self._claim_reward_and_verify(
+                eff_mult, eff_claim_area, eff_mult_label, domain
+            )
+            rem_stamina = self._last_known_stamina
             if claimed_ok:
                 self._completed_runs += 1
+                spent = domain.stamina_cost_2x if actual_mult == 2 else domain.stamina_cost_1x
+                if self._last_known_stamina is not None:
+                    self._last_known_stamina = max(0, self._last_known_stamina - spent)
+                # Refresh remaining stamina from settlement screen HUD if visible
+                live_rem = self._read_current_stamina()
+                if live_rem is not None:
+                    self._last_known_stamina = live_rem[0]
+                rem_stamina = self._last_known_stamina
+                self.ctx.log(f"[体力] 本轮领奖完成（实际 {actual_mult}x，战后剩余精力={rem_stamina}）")
 
-            if run_no < item.runs and claimed_ok:
-                self.ctx.click_area("stamina_domains", "再次挑战按钮", wait_sec=3.2)
-            elif claimed_ok:
-                self.ctx.click_area("stamina_domains", "退出副本按钮", wait_sec=2.5)
-                self.ctx.current_screen = "world"
+            if claimed_ok:
+                need_min = domain.stamina_cost_1x
+                stamina_exhausted = (
+                    not self.ctx.dry_run
+                    and rem_stamina is not None
+                    and rem_stamina < need_min
+                    and not allow_refill
+                )
+
+                # If stamina < required minimum and stabilizer refill is OFF -> exit domain & finish immediately!
+                if stamina_exhausted:
+                    self.ctx.log(
+                        f"[体力] 战后剩余精力 {rem_stamina} 不足（需至少 {need_min} 点）且未开启稳定剂补充，"
+                        "点击「退出历练」结束刷本任务"
+                    )
+                    self.ctx.click_area("stamina_domains", "退出副本按钮", wait_sec=2.5)
+                    self.ctx.current_screen = "world"
+                    return NodeResult.ok("all_done", completed_runs=self._completed_runs)
+
+                if run_no < item.runs:
+                    # Click 再来一次; if low-stamina warning pops up: confirm when stabilizer ON, cancel+exit when OFF!
+                    self.ctx.click_area("stamina_domains", "再次挑战按钮", wait_sec=1.3)
+                    if not self.ctx.dry_run:
+                        popup_frame = mask_uid_region(self.ctx.controller.capture())
+                        pop_hits = self.ctx.vision.ocr_rect(popup_frame, Rect(460, 260, 1460, 840))
+                        pop_txt = " ".join(t for t, _, _ in pop_hits)
+                        if any(k in pop_txt for k in ("精力不足", "体力不足", "不足以领取")):
+                            if allow_refill:
+                                confirm_hit = self.ctx.vision.find_text(
+                                    popup_frame, Rect(950, 560, 1340, 830), "确认", lcs_threshold=0.6
+                                )
+                                self.ctx.log("[体力] 检测到「精力不足」继续挑战提示，已开启稳定剂补充 → 点击确认进入战斗")
+                                if confirm_hit.found and confirm_hit.center:
+                                    self.ctx.controller.click(confirm_hit.center)
+                                else:
+                                    self.ctx.controller.click(Point(1132, 719))
+                                self.ctx.sleep(2.6)
+                            else:
+                                cancel_hit = self.ctx.vision.find_text(
+                                    popup_frame, Rect(600, 560, 960, 830), "取消", lcs_threshold=0.6
+                                )
+                                self.ctx.log("[体力] 检测到「精力不足」提示且未开启稳定剂补充 → 取消并退出历练")
+                                if cancel_hit.found and cancel_hit.center:
+                                    self.ctx.controller.click(cancel_hit.center)
+                                else:
+                                    self.ctx.controller.click(Point(789, 719))
+                                self.ctx.sleep(0.9)
+                                self.ctx.click_area("stamina_domains", "退出副本按钮", wait_sec=2.5)
+                                self.ctx.current_screen = "world"
+                                return NodeResult.ok("all_done", completed_runs=self._completed_runs)
+                        else:
+                            self.ctx.sleep(2.2)
+                else:
+                    self.ctx.click_area("stamina_domains", "退出副本按钮", wait_sec=2.5)
+                    self.ctx.current_screen = "world"
             else:
                 self.ctx.current_screen = "world"
                 break
 
         if self._plan_idx < len(self.plan):
+            next_item = self.plan[self._plan_idx]
+            next_domain = self.catalog.get_domain(next_item.domain_id)
+            next_min = next_domain.stamina_cost_1x if next_domain else 30
+            if (
+                not self.ctx.dry_run
+                and not allow_refill
+                and self._last_known_stamina is not None
+                and self._last_known_stamina < next_min
+            ):
+                self.ctx.log(
+                    f"[体力] 当前剩余精力 {self._last_known_stamina} 不足下一目标需求 ({next_min})，直接结束刷本"
+                )
+                return NodeResult.ok("all_done", completed_runs=self._completed_runs)
             self.ctx.goto_screen("stamina_domains")
             return NodeResult.ok("next_target", completed_runs=self._completed_runs)
         return NodeResult.ok("all_done", completed_runs=self._completed_runs)
@@ -490,25 +658,70 @@ class StaminaFarmTask(Operation):
         txt = " ".join(t for t, _, _ in (*hits_top, *hits_bot))
         return any(k in txt for k in ("历练成功", "退出历练", "再来一次"))
 
-    def _claim_reward_and_verify(self, multiplier: int, claim_area: str, mult_label: str) -> bool:
+    def _claim_reward_and_verify(
+        self,
+        multiplier: int,
+        claim_area: str,
+        mult_label: str,
+        domain: DomainEntry | None = None,
+    ) -> tuple[bool, int]:
+        """Claim 1x/2x reward; if 精力补充 pops up in-domain & stabilizer refill is enabled, safely refill & re-claim."""
         self.ctx.log(f"[体力] 自动领取奖励：{mult_label}")
         self.ctx.click_area("stamina_domains", claim_area, wait_sec=0.55)
-        self.ctx.click_area("stamina_domains", "确认领取奖励按钮", wait_sec=2.2)
+        self.ctx.click_area("stamina_domains", "确认领取奖励按钮", wait_sec=1.6)
         if self.ctx.dry_run:
-            return True
+            return True, multiplier
+
+        # Handle in-domain 「精力补充」 modal if stamina was insufficient for the selected 1x/2x claim!
+        if self._is_refill_modal_open():
+            if getattr(self.ctx.profile.stamina, "allow_stabilizer_refill", False):
+                self.ctx.log("[体力] 领奖时弹出「精力补充」界面，执行稳定剂安全补充（严禁反应釜晶体）")
+                if self._complete_open_stabilizer_refill_modal():
+                    self.ctx.sleep(0.8)
+                    # Re-click reward claim now that stamina is refilled!
+                    if self._is_reward_modal_open():
+                        self.ctx.click_area("stamina_domains", claim_area, wait_sec=0.45)
+                        self.ctx.click_area("stamina_domains", "确认领取奖励按钮", wait_sec=2.0)
+                else:
+                    self.ctx.log("[体力] 稳定剂不可用，放弃本轮领奖")
+                    return False, multiplier
+            else:
+                # Stabilizer refill is OFF: cancel refill modal immediately (NEVER touch crystal!)
+                self.ctx.log("[体力] 领奖时弹出「精力补充」且未开启稳定剂补充，取消弹窗")
+                self.ctx.controller.click(self.REFILL_CANCEL_BTN)
+                self.ctx.sleep(0.7)
+
         if self._is_settlement_screen_open():
             self.ctx.log(f"[体力] ✅ 已核验成功领取奖励（{mult_label}，历练成功界面已弹出）")
-            return True
-        # If 2x failed (e.g. stamina < 60), gracefully fall back to 1x
+            return True, multiplier
+
+        # Dismiss any celebratory overlay (e.g. 声望等级提升 / 点击空白处关闭) that may cover 历练成功
+        if not self._is_reward_modal_open():
+            self.ctx.controller.click(Point(960, 880))
+            self.ctx.sleep(0.9)
+            if self._is_settlement_screen_open():
+                self.ctx.log(f"[体力] ✅ 已关闭升级提示并核验成功领取奖励（{mult_label}）")
+                return True, multiplier
+
+        # If 2x failed (e.g. stamina between 30 and 59 with stabilizer OFF), gracefully fall back to 1x
         if multiplier == 2 and self._is_reward_modal_open():
             self.ctx.log("[体力] 双倍领取未生效（可能精力不足 60），尝试自动降级为单倍领取")
             self.ctx.click_area("stamina_domains", "单倍领奖按钮", wait_sec=0.55)
-            self.ctx.click_area("stamina_domains", "确认领取奖励按钮", wait_sec=2.2)
+            self.ctx.click_area("stamina_domains", "确认领取奖励按钮", wait_sec=1.8)
+            if self._is_refill_modal_open():
+                if getattr(self.ctx.profile.stamina, "allow_stabilizer_refill", False):
+                    if self._complete_open_stabilizer_refill_modal() and self._is_reward_modal_open():
+                        self.ctx.click_area("stamina_domains", "单倍领奖按钮", wait_sec=0.45)
+                        self.ctx.click_area("stamina_domains", "确认领取奖励按钮", wait_sec=2.0)
+                else:
+                    self.ctx.controller.click(self.REFILL_CANCEL_BTN)
+                    self.ctx.sleep(0.6)
             if self._is_settlement_screen_open():
                 self.ctx.log("[体力] ✅ 已降级并成功领取单倍奖励")
-                return True
+                return True, 1
+
         self.ctx.log("[体力] ⚠ 未检测到「历练成功」结算界面，领奖可能未成功")
-        return False
+        return False, multiplier
 
     def _try_press_f_and_verify_modal(self) -> bool:
         """Press F and confirm the 领取奖励 modal actually opens (retrying with small backstep if overshot)."""
@@ -574,7 +787,7 @@ class StaminaFarmTask(Operation):
         def _has_prompt(safe_img) -> bool:
             hits = self.ctx.vision.ocr_rect(safe_img, prompt_area.rect)
             txt = " ".join(t for t, _, _ in hits)
-            return any(k in txt for k in ("领取", "奖励", "开启", "交互", "互动"))
+            return any(k in txt for k in ("领取", "奖励"))
 
         def _center_camera_in_place(tol_px: int = 95, max_turns: int = 5) -> tuple[Point | None, float]:
             """Rotate camera IN PLACE (fast HSV only, zero OCR!) to face the beacon."""

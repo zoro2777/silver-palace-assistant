@@ -38,6 +38,7 @@ stamina:
   mode: character_growth
   default_reward_multiplier: 2
   min_stamina_reserve: 20
+  allow_stabilizer_refill: false
   allow_crystal_refill: false
   max_runs_per_session: 12
   team_id: auto
@@ -67,15 +68,17 @@ stamina:
       enabled: true
 hilbert_hotel:
   enabled: true
-  strategy: floor1_speedrun
+  strategy: full_clear
+  difficulty: 1
   target_weekly_points: 3000
-  max_runs: 3
+  max_runs: 8
   team_id: auto
   preferred_catalysts:
     - 暴击
     - 燃烧
     - 攻击
-    - 反应釜
+    - 高频
+    - 技能
   claim_stamina_revelation: false
 daily_claims:
   enabled: true
@@ -84,7 +87,9 @@ daily_claims:
   claim_battle_pass: true
 affinity_gift:
   enabled: true
-  auto_buy_when_empty: true
+  daily_character_limit: 4
+  gifts_per_character: 3
+  auto_buy_when_empty: false
   daily_budget_cap: 50000
   targets:
     - character_id: cinderella

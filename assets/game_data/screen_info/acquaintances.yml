@@ -75,6 +75,21 @@ area_list:
     pc_rect: [1645, 965, 1885, 1025]
     text: 赠送
     calibrated: true
+  - area_name: 侧写默契等级区
+    id_mark: false
+    pc_rect: [610, 250, 765, 465]
+    text: ""
+    calibrated: true
+  - area_name: 赠送界面今日可接受区
+    id_mark: false
+    pc_rect: [1680, 705, 1890, 790]
+    text: ""
+    calibrated: true
+  - area_name: 赠送界面今日可赠送区
+    id_mark: false
+    pc_rect: [1685, 785, 1890, 830]
+    text: ""
+    calibrated: true
   - area_name: 返回主菜单
     id_mark: false
     pc_rect: [1818, 36, 1874, 86]

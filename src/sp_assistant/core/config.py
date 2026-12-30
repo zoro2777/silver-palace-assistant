@@ -131,7 +131,9 @@ class GiftTarget(BaseModel):
 
 class AffinityGiftSettings(BaseModel):
     enabled: bool = True
-    auto_buy_when_empty: bool = True
+    daily_character_limit: int = 4
+    gifts_per_character: int = 3
+    auto_buy_when_empty: bool = False
     daily_budget_cap: int = 50000
     targets: list[GiftTarget] = Field(
         default_factory=lambda: [
