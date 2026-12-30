@@ -262,7 +262,7 @@ class CoffeeWorkshopSettings(BaseModel):
     enabled: bool = False
     mode: Literal["daily", "peak"] = "daily"
     target_runs: int = 1
-    claim_rewards: bool = False
+    claim_rewards: bool = True
     allow_schedule_refill: bool = False
     max_cups_per_run: int = 6
 
@@ -272,7 +272,7 @@ class ScarletGambitSettings(BaseModel):
     difficulty: int = 1
     auto_highest_difficulty: bool = False
     target_runs: int = 1
-    claim_rewards: bool = False
+    claim_rewards: bool = True
     allow_schedule_refill: bool = False
     max_rounds_per_run: int = 12
 

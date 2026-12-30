@@ -188,7 +188,7 @@ def test_scarlet_gambit_poker_solver_and_one_dragon_integration():
     best_wheel = ScarletGambitSolver.choose_best_play(hand_wheel)
     assert best_wheel.hand_type == "straight"
 
-    # 3. Discard planner preserves 4-card flush draw and discards off-suit junk
+    # 3. Discard planner preserves 4-card flush draw, 4-card open-ended/gutshot straight draw, and Two-Pair draw
     hand_draw = [
         PlayingCard(14, "H", 0),
         PlayingCard(11, "H", 1),
@@ -200,6 +200,62 @@ def test_scarlet_gambit_poker_solver_and_one_dragon_integration():
     ]
     discards = ScarletGambitSolver.choose_discard_indices(hand_draw, discards_left=2, score_gap=300)
     assert set(discards) == {4, 5, 6}
+
+    # 3b. 4-card open-ended straight draw (5-6-7-8, 8 outs) preserves the 4 connected ranks
+    open_straight_hand = [
+        PlayingCard(13, "H", 0),
+        PlayingCard(8, "S", 1),
+        PlayingCard(7, "D", 2),
+        PlayingCard(6, "C", 3),
+        PlayingCard(5, "H", 4),
+        PlayingCard(2, "S", 5),
+        PlayingCard(2, "D", 6),  # Wait: pair of 2s shouldn't override open-ended 5-6-7-8!
+    ]
+    os_discards = ScarletGambitSolver.choose_discard_indices(open_straight_hand, discards_left=2, score_gap=300)
+    assert set(os_discards) == {0, 5, 6}
+
+    # 3c. RunBuildState: Drink level upgrades + Informant synergy + 弃子之冠 filler cards + 苦修 discard reserve
+    from sp_assistant.tasks.scarlet_gambit import RunBuildState
+
+    build = RunBuildState()
+    assert build.apply_drink_upgrade("琥珀拉格", "提升成对等级，+15传闻+2可信度") == "pair"
+    assert build.hand_table["pair"] == (25, 4)
+    build.apply_informant("双射之冠", "打出的传闻包含成对类型，这名知情者获得+8可信度")
+    build.apply_informant("弃子之冠", "计分时，每有1张不计分的传闻+20传闻")
+    build.apply_informant("苦修", "回合结束时，若剩余弃牌次数大于等于3次，这名知情者获得x0.3可信度")
+    assert build.reserve_discards == 3
+
+    pair_plus_fillers = [
+        PlayingCard(10, "H", 0),
+        PlayingCard(10, "S", 1),
+        PlayingCard(4, "D", 2),
+        PlayingCard(3, "C", 3),
+        PlayingCard(2, "H", 4),
+    ]
+    ev_with_build = ScarletGambitSolver.choose_best_play(pair_plus_fillers, build_state=build)
+    # With 弃子之冠 (+20 chips per non-scoring card), solver plays ALL 5 cards (pair + 3 fillers)!
+    assert ev_with_build.hand_type == "pair"
+    assert len(ev_with_build.indices) == 5
+    # With 苦修 (reserve 3 discards), solver preserves discards when discards_left <= 3 and hand can clear
+    assert (
+        ScarletGambitSolver.choose_discard_indices(
+            pair_plus_fillers, discards_left=3, score_gap=1500, build_state=build, hands_left=4
+        )
+        == []
+    )
+
+    # 3d. Chaos (混沌印记 / Stone) card (+50 chips, rankless/suitless) tucks into non-5-card hands automatically
+    chaos_hand = [
+        PlayingCard(10, "H", 0),
+        PlayingCard(10, "S", 1),
+        PlayingCard(0, "X", 2, bonus_chips=50, is_chaos=True),
+        PlayingCard(4, "D", 3),
+        PlayingCard(2, "C", 4),
+    ]
+    ev_chaos = ScarletGambitSolver.choose_best_play(chaos_hand)
+    assert ev_chaos.hand_type == "pair"
+    assert set(ev_chaos.indices) == {0, 1, 2}  # Pair of 10s + Chaos card (+50 chips -> (10+20+50)*2 = 160)
+    assert ev_chaos.expected_score == 160
 
     # 4. Shop heuristic prioritizes informant > drink > wax_seal within coins
     offers = [
@@ -261,6 +317,29 @@ def test_scarlet_gambit_poker_solver_and_one_dragon_integration():
         ("点击空白处继续", 1.00, Rect(880, 952, 1041, 987)),
     ]
     assert ScarletGambitTask.is_final_settlement_screen(round_clear_banner) is False
+    assert ScarletGambitTask.is_in_active_match(round_clear_banner) is True
+
+    round_start_banner = [
+        ("回合开始", 1.00, Rect(374, 501, 528, 545)),
+        ("回合1/8", 0.98, Rect(394, 562, 499, 597)),
+        ("点击空白处继续", 1.00, Rect(880, 952, 1041, 987)),
+    ]
+    assert ScarletGambitTask.is_in_active_match(round_start_banner) is True
+
+    resume_lobby_hits = [
+        ("红藤秘弈", 0.99, Rect(106, 50, 211, 83)),
+        ("继续挑战", 0.99, Rect(1620, 926, 1740, 970)),
+    ]
+    assert ScarletGambitTask.is_in_scarlet_lobby_or_select(resume_lobby_hits) is True
+    assert ScarletGambitTask.parse_displayed_difficulty([("难度II", 0.90, Rect(1457, 146, 1522, 171))]) == 2
+    assert ScarletGambitTask.parse_displayed_difficulty([("难度3", 0.95, Rect(1457, 146, 1522, 171))]) == 3
+
+    # Default minigame claim_rewards is True (while allow_schedule_refill stays False)
+    default_ctx = SPContext(dry_run=True)
+    assert default_ctx.profile.scarlet_gambit.claim_rewards is True
+    assert default_ctx.profile.coffee_workshop.claim_rewards is True
+    assert default_ctx.profile.scarlet_gambit.allow_schedule_refill is False
+    assert default_ctx.profile.coffee_workshop.allow_schedule_refill is False
 
     final_victory_screen = [
         ("竞秘成功", 0.99, Rect(893, 180, 1027, 222)),

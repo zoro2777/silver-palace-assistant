@@ -117,7 +117,7 @@ coffee_workshop:
   enabled: false
   mode: daily
   target_runs: 1
-  claim_rewards: false
+  claim_rewards: true
   allow_schedule_refill: false
   max_cups_per_run: 6
 scarlet_gambit:
@@ -125,7 +125,7 @@ scarlet_gambit:
   difficulty: 1
   auto_highest_difficulty: false
   target_runs: 1
-  claim_rewards: false
+  claim_rewards: true
   allow_schedule_refill: false
   max_rounds_per_run: 12
 notification:

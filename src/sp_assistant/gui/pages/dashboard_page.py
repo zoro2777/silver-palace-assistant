@@ -329,7 +329,9 @@ class DashboardPage(ScrollArea):
                 "background-color: rgba(34, 150, 82, 48); color: #1A7F44; font-weight: 600;"
             )
             if self._overlay.isVisible():
-                self._overlay.dock_to_game_window(win.client_left, win.client_top, win.client_width)
+                self._overlay.dock_to_game_window(
+                    win.client_left, win.client_top, win.client_width, win.client_height
+                )
         else:
             self.game_badge.setText("⚪ 未检测到游戏窗口 — 打开游戏后按 F9 启动")
             self.game_badge.setStyleSheet(
@@ -469,11 +471,13 @@ class DashboardPage(ScrollArea):
         try:
             win = self.ctx.controller.get_window_info()
             if win is not None:
-                self._overlay.dock_to_game_window(win.client_left, win.client_top, win.client_width)
+                self._overlay.dock_to_game_window(
+                    win.client_left, win.client_top, win.client_width, win.client_height
+                )
             else:
-                self._overlay.move(40, 40)
+                self._overlay.move(24, 760)
         except Exception:
-            self._overlay.move(40, 40)
+            self._overlay.move(24, 760)
         self._overlay.show()
 
     def _start_target(self, target: str) -> None:

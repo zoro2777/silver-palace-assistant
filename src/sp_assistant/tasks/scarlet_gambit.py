@@ -56,16 +56,19 @@ RANK_MAP: dict[str, int] = {
 
 @dataclass(frozen=True)
 class PlayingCard:
-    """Single card in Scarlet Gambit hand."""
+    """Single card in Scarlet Gambit hand (supports rankless/suitless Chaos Stone cards)."""
 
-    rank: int  # 2..14 (14 = Ace)
-    suit: str  # "S" | "H" | "D" | "C"
+    rank: int  # 2..14 (14 = Ace); 0 for Chaos (混沌印记) card
+    suit: str  # "S" | "H" | "D" | "C" | "X" (Chaos)
     index: int = 0
     bonus_chips: int = 0
     rect: Rect | None = None
+    is_chaos: bool = False
 
     @property
     def chip_value(self) -> int:
+        if self.is_chaos or self.rank <= 0:
+            return self.bonus_chips
         if self.rank == 14:
             return 11 + self.bonus_chips
         if self.rank >= 10:
@@ -88,10 +91,198 @@ class ShopOffer:
     category: str  # "informant" | "drink" | "wax_seal" | "other"
     cost: int
     rect: Rect
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class InformantBonus:
+    """Parsed passive/conditional scoring bonus from a purchased Informant (知情者)."""
+
+    name: str
+    description: str = ""
+    flat_chips: int = 0
+    flat_mult: int = 0
+    x_mult: float = 1.0
+    hand_types: tuple[str, ...] = ()  # empty => applies to all hands
+    suit: str | None = None  # "H" | "D" | "C" | "S" if per-suit trigger
+    extra_non_scoring_chips: int = 0  # e.g. 弃子之冠: +20 chips per non-scoring card played
+    reserve_discards: int = 0  # e.g. 苦修: preserve >= 3 discards at round end
+
+
+@dataclass(frozen=True)
+class WaxSealItem:
+    """Tracked consumable Wax Seal (火漆印章) purchased in Table Service."""
+
+    name: str
+    description: str = ""
+    mode: str = "enhance"  # "enhance" | "suit_convert" | "skip"
+    target_suit: str | None = None
+    max_targets: int = 1
+
+
+class RunBuildState:
+    """Tracks live run-scoped Drink hand upgrades, Informant synergies, and Wax Seal inventory."""
+
+    # Map Chinese Scarlet Gambit hand-type names to canonical poker hand keys
+    _CN_HAND_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
+        (("五条", "五月", "五同"), "five_of_a_kind"),
+        (("同花顺", "族中秘闻", "顺花"), "straight_flush"),
+        (("四条", "四象", "四同"), "four_of_a_kind"),
+        (("三二互证", "满堂红", "葫芦"), "full_house"),
+        (("同花", "四家族", "家族", "同族"), "flush"),
+        (("顺子", "连贯", "秩序"), "straight"),
+        (("三条", "三同", "三连", "三花"), "three_of_a_kind"),
+        (("双发", "两对"), "two_pair"),
+        (("成对", "对子"), "pair"),
+        (("孤牌", "孤独", "高牌", "单张"), "high_card"),
+    )
+
+    def __init__(self) -> None:
+        self.hand_table: dict[str, tuple[int, int]] = dict(DEFAULT_HAND_TABLE)
+        self.informants: list[InformantBonus] = []
+        self.wax_seals: list[WaxSealItem] = []
+
+    def reset(self) -> None:
+        self.hand_table = dict(DEFAULT_HAND_TABLE)
+        self.informants.clear()
+        self.wax_seals.clear()
+
+    @classmethod
+    def detect_hand_type_from_text(cls, text: str) -> str | None:
+        for keywords, htype in cls._CN_HAND_MAP:
+            if any(k in text for k in keywords):
+                return htype
+        return None
+
+    @staticmethod
+    def detect_suit_from_text(text: str) -> str | None:
+        if any(k in text for k in ("蔷薇", "红心", "红桃")):
+            return "H"
+        if any(k in text for k in ("月牙", "弯月", "金月", "方块")):
+            return "D"
+        if any(k in text for k in ("孔雀", "羽毛", "翠羽", "梅花")):
+            return "C"
+        if any(k in text for k in ("星", "六芒", "蓝星", "黑桃")):
+            return "S"
+        return None
+
+    def apply_drink_upgrade(self, name: str, description: str) -> str | None:
+        """Apply a purchased Drink (拉格) upgrade directly into live hand_table."""
+        combined = f"{name} {description}"
+        htype = self.detect_hand_type_from_text(description) or self.detect_hand_type_from_text(name)
+        if htype is None:
+            return None
+        m_chips = re.search(r"\+?(\d+)\s*传闻", combined)
+        m_mult = re.search(r"\+?(\d+)\s*可信度", combined)
+        d_chips = int(m_chips.group(1)) if m_chips else 15
+        d_mult = int(m_mult.group(1)) if m_mult else 2
+        cur_chips, cur_mult = self.hand_table.get(htype, (10, 2))
+        self.hand_table[htype] = (cur_chips + d_chips, cur_mult + d_mult)
+        return htype
+
+    def apply_informant(self, name: str, description: str) -> InformantBonus:
+        """Parse and record an Informant's hand-type, suit, filler, or discard synergies."""
+        desc = description or ""
+        hand_types: list[str] = []
+        if any(k in desc for k in ("成对", "对子")):
+            hand_types.extend(("pair", "two_pair", "three_of_a_kind", "full_house", "four_of_a_kind", "five_of_a_kind"))
+        if any(k in desc for k in ("双发", "两对")):
+            hand_types.extend(("two_pair", "full_house"))
+        if any(k in desc for k in ("三条", "三同", "三连")):
+            hand_types.extend(("three_of_a_kind", "full_house", "four_of_a_kind", "five_of_a_kind"))
+        if any(k in desc for k in ("顺子", "连贯", "秩序")):
+            hand_types.extend(("straight", "straight_flush"))
+        if any(k in desc for k in ("同花", "家族", "同族")):
+            hand_types.extend(("flush", "straight_flush"))
+        if any(k in desc for k in ("三二互证", "满堂红")):
+            hand_types.append("full_house")
+        if any(k in desc for k in ("孤牌", "高牌")):
+            hand_types.append("high_card")
+        dedup_htypes = tuple(dict.fromkeys(hand_types))
+
+        suit = self.detect_suit_from_text(desc)
+        extra_non_scoring = 0
+        if "不计分" in desc:
+            m_ex = re.search(r"\+?(\d+)\s*传闻", desc)
+            extra_non_scoring = int(m_ex.group(1)) if m_ex else 20
+
+        reserve_discards = 0
+        m_res = re.search(r"剩余弃牌[^\d]*(\d+)", desc)
+        if m_res:
+            reserve_discards = int(m_res.group(1))
+
+        x_mult = 1.0
+        m_xm = re.search(r"[xX×]\s*(\d+(?:\.\d+)?)\s*可信度", desc)
+        if m_xm:
+            val = float(m_xm.group(1))
+            x_mult = val if val >= 1.0 else (1.0 + val)
+
+        flat_mult = 0
+        m_fm = re.search(r"\+(\d+)\s*可信度", desc)
+        if m_fm:
+            flat_mult = int(m_fm.group(1))
+
+        flat_chips = 0
+        if not extra_non_scoring:
+            m_fc = re.search(r"\+(\d+)\s*传闻", desc)
+            if m_fc:
+                flat_chips = int(m_fc.group(1))
+
+        bonus = InformantBonus(
+            name=name,
+            description=desc,
+            flat_chips=flat_chips,
+            flat_mult=flat_mult,
+            x_mult=x_mult,
+            hand_types=dedup_htypes,
+            suit=suit,
+            extra_non_scoring_chips=extra_non_scoring,
+            reserve_discards=reserve_discards,
+        )
+        self.informants.append(bonus)
+        return bonus
+
+    def record_wax_seal(self, name: str, description: str) -> WaxSealItem:
+        """Record a purchased Wax Seal so the match loop can apply beneficial ones automatically."""
+        desc = description or ""
+        combined = f"{name} {desc}"
+        if any(k in combined for k in ("摧毁", "移除", "删除", "衰变")):
+            item = WaxSealItem(name=name, description=desc, mode="skip", max_targets=0)
+        elif "转换" in desc and self.detect_suit_from_text(desc) is not None:
+            m_n = re.search(r"(\d+)\s*张", desc)
+            max_t = min(3, max(1, int(m_n.group(1)))) if m_n else 3
+            item = WaxSealItem(
+                name=name,
+                description=desc,
+                mode="suit_convert",
+                target_suit=self.detect_suit_from_text(desc),
+                max_targets=max_t,
+            )
+        else:
+            m_n = re.search(r"(\d+)\s*张", desc)
+            max_t = min(2, max(1, int(m_n.group(1)))) if m_n else 1
+            item = WaxSealItem(name=name, description=desc, mode="enhance", max_targets=max_t)
+        self.wax_seals.append(item)
+        return item
+
+    @property
+    def preferred_hand_types(self) -> set[str]:
+        out: set[str] = set()
+        for inf in self.informants:
+            out.update(inf.hand_types)
+        return out
+
+    @property
+    def preferred_suits(self) -> set[str]:
+        return {inf.suit for inf in self.informants if inf.suit is not None}
+
+    @property
+    def reserve_discards(self) -> int:
+        return max((inf.reserve_discards for inf in self.informants), default=0)
 
 
 class ScarletGambitSolver:
-    """Combinatorial hand evaluator, discard advisor, and Table Service shop selector."""
+    """Combinatorial hand evaluator, straight/flush discard advisor, and synergy-aware shop selector."""
 
     @staticmethod
     def _is_straight(ranks_sorted: list[int]) -> bool:
@@ -101,67 +292,147 @@ class ScarletGambitSolver:
             return True
         return all(ranks_sorted[i] + 1 == ranks_sorted[i + 1] for i in range(4))
 
+    @staticmethod
+    def _find_best_4card_straight_draw(
+        hand: Sequence[PlayingCard],
+        preferred_suits: set[str] | None = None,
+    ) -> tuple[bool, set[int]]:
+        """Find best 4-card straight draw in hand. Returns (is_open_ended, keep_indices)."""
+        pref = preferred_suits or set()
+        # Pick 1 representative card per distinct rank (preferring preferred_suits)
+        by_rank: dict[int, PlayingCard] = {}
+        for c in hand:
+            prev = by_rank.get(c.rank)
+            if prev is None or (c.suit in pref and prev.suit not in pref):
+                by_rank[c.rank] = c
+
+        # Include Ace as low (1) for A-2-3-4 / A-2-3-5 draws
+        entries: list[tuple[int, PlayingCard]] = sorted(by_rank.items(), key=lambda x: x[0])
+        if 14 in by_rank:
+            entries.insert(0, (1, by_rank[14]))
+
+        if len(entries) < 4:
+            return False, set()
+
+        best_open: tuple[int, set[int]] | None = None
+        best_gutshot: tuple[int, set[int]] | None = None
+        for i in range(len(entries) - 3):
+            window = entries[i : i + 4]
+            lo, hi = window[0][0], window[-1][0]
+            span = hi - lo
+            ids = {c.index for _, c in window}
+            if len(ids) != 4:
+                continue
+            rank_sum = sum(r for r, _ in window)
+            if span == 3 and lo >= 2 and hi <= 13:
+                # True open-ended straight draw (8 outs, e.g. 5-6-7-8)
+                if best_open is None or rank_sum > best_open[0]:
+                    best_open = (rank_sum, ids)
+            elif span <= 4:
+                # Gutshot or A-low/A-high straight draw (4 outs, e.g. 6-7-9-10, A-2-3-4, J-Q-K-A)
+                if best_gutshot is None or rank_sum > best_gutshot[0]:
+                    best_gutshot = (rank_sum, ids)
+
+        if best_open is not None:
+            return True, best_open[1]
+        if best_gutshot is not None:
+            return False, best_gutshot[1]
+        return False, set()
+
     @classmethod
     def evaluate_subset(
         cls,
         cards: Sequence[PlayingCard],
         hand_table: dict[str, tuple[int, int]] | None = None,
+        build_state: RunBuildState | None = None,
     ) -> HandEvaluation:
-        table = hand_table or DEFAULT_HAND_TABLE
+        table = hand_table or (build_state.hand_table if build_state is not None else DEFAULT_HAND_TABLE)
         n = len(cards)
         if n == 0:
             return HandEvaluation("high_card", (), 0, 0, 1)
 
-        ranks = sorted(c.rank for c in cards)
-        rank_counts = Counter(ranks)
-        counts_sorted = sorted(rank_counts.values(), reverse=True)
-        is_flush = n == 5 and len({c.suit for c in cards}) == 1
-        is_straight = cls._is_straight(ranks)
+        # Chaos (混沌印记 / Stone) cards have no rank or suit, never form hand tiers,
+        # but ALWAYS score (+50 chips each) whenever played!
+        chaos_cards = [c for c in cards if c.is_chaos or c.rank <= 0]
+        normal_cards = [c for c in cards if not (c.is_chaos or c.rank <= 0)]
 
-        if counts_sorted[0] >= 5:
-            htype = "five_of_a_kind"
-            scoring = list(cards)
-        elif is_flush and is_straight:
-            htype = "straight_flush"
-            scoring = list(cards)
-        elif counts_sorted[0] == 4:
-            htype = "four_of_a_kind"
-            quad_r = next(r for r, cnt in rank_counts.items() if cnt == 4)
-            scoring = [c for c in cards if c.rank == quad_r]
-        elif counts_sorted == [3, 2]:
-            htype = "full_house"
-            scoring = list(cards)
-        elif is_flush:
-            htype = "flush"
-            scoring = list(cards)
-        elif is_straight:
-            htype = "straight"
-            scoring = list(cards)
-        elif counts_sorted[0] == 3:
-            htype = "three_of_a_kind"
-            tri_r = next(r for r, cnt in rank_counts.items() if cnt == 3)
-            scoring = [c for c in cards if c.rank == tri_r]
-        elif counts_sorted[:2] == [2, 2]:
-            htype = "two_pair"
-            pair_rs = {r for r, cnt in rank_counts.items() if cnt == 2}
-            scoring = [c for c in cards if c.rank in pair_rs]
-        elif counts_sorted[0] == 2:
-            htype = "pair"
-            pair_r = next(r for r, cnt in rank_counts.items() if cnt == 2)
-            scoring = [c for c in cards if c.rank == pair_r]
-        else:
+        if not normal_cards:
             htype = "high_card"
-            max_r = max(c.rank for c in cards)
-            scoring = [next(c for c in cards if c.rank == max_r)]
+            scoring = list(chaos_cards)
+        else:
+            nn = len(normal_cards)
+            ranks = sorted(c.rank for c in normal_cards)
+            rank_counts = Counter(ranks)
+            counts_sorted = sorted(rank_counts.values(), reverse=True)
+            is_flush = nn == 5 and len({c.suit for c in normal_cards}) == 1
+            is_straight = cls._is_straight(ranks)
+
+            if counts_sorted[0] >= 5:
+                htype = "five_of_a_kind"
+                scoring = list(normal_cards)
+            elif is_flush and is_straight:
+                htype = "straight_flush"
+                scoring = list(normal_cards)
+            elif counts_sorted[0] == 4:
+                htype = "four_of_a_kind"
+                quad_r = next(r for r, cnt in rank_counts.items() if cnt == 4)
+                scoring = [c for c in normal_cards if c.rank == quad_r]
+            elif counts_sorted == [3, 2]:
+                htype = "full_house"
+                scoring = list(normal_cards)
+            elif is_flush:
+                htype = "flush"
+                scoring = list(normal_cards)
+            elif is_straight:
+                htype = "straight"
+                scoring = list(normal_cards)
+            elif counts_sorted[0] == 3:
+                htype = "three_of_a_kind"
+                tri_r = next(r for r, cnt in rank_counts.items() if cnt == 3)
+                scoring = [c for c in normal_cards if c.rank == tri_r]
+            elif counts_sorted[:2] == [2, 2]:
+                htype = "two_pair"
+                pair_rs = {r for r, cnt in rank_counts.items() if cnt == 2}
+                scoring = [c for c in normal_cards if c.rank in pair_rs]
+            elif counts_sorted[0] == 2:
+                htype = "pair"
+                pair_r = next(r for r, cnt in rank_counts.items() if cnt == 2)
+                scoring = [c for c in normal_cards if c.rank == pair_r]
+            else:
+                htype = "high_card"
+                max_r = max(c.rank for c in normal_cards)
+                scoring = [next(c for c in normal_cards if c.rank == max_r)]
+            scoring.extend(chaos_cards)
 
         base_chips, mult = table.get(htype, (5, 1))
         total_chips = base_chips + sum(c.chip_value for c in scoring)
+        total_mult = float(mult)
+
+        if build_state is not None and build_state.informants:
+            non_scoring_count = max(0, n - len(scoring))
+            for inf in build_state.informants:
+                if inf.hand_types and htype not in inf.hand_types:
+                    continue
+                if inf.suit is not None:
+                    matched_cards = sum(1 for c in scoring if c.suit == inf.suit)
+                    if matched_cards <= 0:
+                        continue
+                    total_chips += inf.flat_chips * matched_cards
+                    total_mult += inf.flat_mult * matched_cards
+                else:
+                    total_chips += inf.flat_chips
+                    total_mult += inf.flat_mult
+                if inf.extra_non_scoring_chips > 0 and non_scoring_count > 0:
+                    total_chips += inf.extra_non_scoring_chips * non_scoring_count
+                if inf.x_mult > 1.0:
+                    total_mult *= inf.x_mult
+
         return HandEvaluation(
             hand_type=htype,
             indices=tuple(c.index for c in cards),
-            expected_score=total_chips * mult,
+            expected_score=int(round(total_chips * total_mult)),
             base_chips=base_chips,
-            mult=mult,
+            mult=int(round(total_mult)),
         )
 
     @classmethod
@@ -171,6 +442,7 @@ class ScarletGambitSolver:
         *,
         max_select: int = 5,
         hand_table: dict[str, tuple[int, int]] | None = None,
+        build_state: RunBuildState | None = None,
     ) -> HandEvaluation:
         """Exhaustively evaluate 1..5 card subsets to pick the highest-scoring play."""
         if not hand:
@@ -179,7 +451,7 @@ class ScarletGambitSolver:
         upper = min(max_select, len(hand))
         for k in range(1, upper + 1):
             for combo in itertools.combinations(hand, k):
-                ev = cls.evaluate_subset(combo, hand_table=hand_table)
+                ev = cls.evaluate_subset(combo, hand_table=hand_table, build_state=build_state)
                 if best is None or (ev.expected_score, HAND_TIER_RANK[ev.hand_type], -len(ev.indices)) > (
                     best.expected_score,
                     HAND_TIER_RANK[best.hand_type],
@@ -197,43 +469,109 @@ class ScarletGambitSolver:
         discards_left: int,
         score_gap: int = 0,
         hand_table: dict[str, tuple[int, int]] | None = None,
+        build_state: RunBuildState | None = None,
+        hands_left: int = 4,
     ) -> list[int]:
-        """Recommend up to 5 card indices to discard when best play is weak and discards remain."""
+        """Recommend up to 5 card indices to discard (Flush, Open-Ended/Gutshot Straight, Full House draws)."""
         if discards_left <= 0 or len(hand) <= 2:
             return []
-        best = cls.choose_best_play(hand, hand_table=hand_table)
-        # Never discard if we already clear the blind or have Three-of-a-Kind / Straight / Flush or better
+        best = cls.choose_best_play(hand, hand_table=hand_table, build_state=build_state)
+        # Never discard if we already clear the blind
         if score_gap > 0 and best.expected_score >= score_gap:
+            return []
+        # Preserve discards for scaling informants (e.g. 苦修 requires >=3 discards remaining)
+        reserve = build_state.reserve_discards if build_state is not None else 0
+        if (
+            reserve > 0
+            and discards_left <= reserve
+            and hands_left >= 2
+            and (score_gap <= 0 or best.expected_score * hands_left >= score_gap)
+        ):
             return []
         if HAND_TIER_RANK[best.hand_type] >= HAND_TIER_RANK["three_of_a_kind"]:
             return []
 
-        # Decide what to keep: dominant suit (>=3 cards for flush draw) OR pairs/high cards
-        suit_counts = Counter(c.suit for c in hand)
+        pref_suits = build_state.preferred_suits if build_state is not None else set()
+        normal_hand = [c for c in hand if not (c.is_chaos or c.rank <= 0)]
+        if not normal_hand:
+            return []
+        suit_counts = Counter(c.suit for c in normal_hand)
         top_suit, top_suit_n = suit_counts.most_common(1)[0]
-        rank_counts = Counter(c.rank for c in hand)
+        rank_counts = Counter(c.rank for c in normal_hand)
+        counts_sorted = sorted(rank_counts.values(), reverse=True)
+        is_open_straight, straight_keep = cls._find_best_4card_straight_draw(normal_hand, pref_suits)
 
         keep_indices: set[int] = set()
         if top_suit_n >= 4:
-            keep_indices.update(c.index for c in hand if c.suit == top_suit)
+            # 1. 4-card Flush draw (9 outs)
+            keep_indices.update(c.index for c in normal_hand if c.suit == top_suit)
+        elif is_open_straight and straight_keep:
+            # 2. 4-card Open-Ended Straight draw (8 outs, e.g. 5-6-7-8)
+            keep_indices.update(straight_keep)
+        elif counts_sorted[:2] == [2, 2]:
+            # 3. Two Pair -> Full House draw (keep both pairs + Chaos cards, discard remaining junk)
+            keep_indices.update(c.index for c in normal_hand if rank_counts[c.rank] >= 2)
+            keep_indices.update(c.index for c in hand if c.is_chaos)
+        elif straight_keep and best.hand_type == "high_card":
+            # 4. 4-card Gutshot / A-high-low Straight draw (4 outs) when holding only High Card
+            keep_indices.update(straight_keep)
         else:
-            # Keep paired ranks and Aces/Kings
-            for c in hand:
-                if rank_counts[c.rank] >= 2 or c.rank >= 13:
-                    keep_indices.add(c.index)
+            # 5. Keep pairs, Chaos (+50 chip) cards, preferred-suit 3-flush draws, and Aces/Kings
+            keep_indices.update(c.index for c in hand if c.is_chaos)
+            if pref_suits and top_suit in pref_suits and top_suit_n >= 3 and best.hand_type == "high_card":
+                keep_indices.update(c.index for c in normal_hand if c.suit == top_suit)
+            else:
+                for c in normal_hand:
+                    if rank_counts[c.rank] >= 2 or c.rank >= 13:
+                        keep_indices.add(c.index)
 
         discard_candidates = [c for c in hand if c.index not in keep_indices]
         discard_candidates.sort(key=lambda c: c.rank)
         return [c.index for c in discard_candidates[:5]]
 
     @staticmethod
-    def choose_shop_purchase(offers: Sequence[ShopOffer], coins: int) -> ShopOffer | None:
-        """Select the highest-priority affordable item in Table Service (桌边服务)."""
-        priority = {"informant": 3, "drink": 2, "wax_seal": 1, "other": 0}
+    def choose_shop_purchase(
+        offers: Sequence[ShopOffer],
+        coins: int,
+        build_state: RunBuildState | None = None,
+    ) -> ShopOffer | None:
+        """Select the highest-value affordable item in Table Service (Informant > Drink > Wax Seal + build synergy)."""
+        base_priority = {"informant": 300, "drink": 200, "wax_seal": 100, "other": 0}
         affordable = [o for o in offers if 0 < o.cost <= coins]
         if not affordable:
             return None
-        affordable.sort(key=lambda o: (priority.get(o.category, 0), -o.cost), reverse=True)
+
+        pref_htypes = build_state.preferred_hand_types if build_state is not None else set()
+        pref_suits = build_state.preferred_suits if build_state is not None else set()
+
+        def _score(o: ShopOffer) -> tuple[int, int]:
+            score = base_priority.get(o.category, 0)
+            desc = f"{o.name} {o.description}"
+            if o.category == "informant":
+                if re.search(r"[xX×]\s*\d", desc):
+                    score += 60  # Multiplicative xMult scales best in late rounds
+                elif "+可信度" in desc or re.search(r"\+\d+\s*可信度", desc):
+                    score += 25
+                ht = RunBuildState.detect_hand_type_from_text(desc)
+                if ht and ht in pref_htypes:
+                    score += 35
+                st = RunBuildState.detect_suit_from_text(desc)
+                if st and st in pref_suits:
+                    score += 30
+            elif o.category == "drink":
+                ht = RunBuildState.detect_hand_type_from_text(desc)
+                if ht and ht in pref_htypes:
+                    score += 45
+                elif ht in ("flush", "full_house", "straight", "pair"):
+                    score += 15
+            elif o.category == "wax_seal":
+                if any(k in desc for k in ("摧毁", "移除", "衰变")):
+                    score -= 50
+                elif any(k in desc for k in ("印记", "转换", "升格", "增强", "结晶")):
+                    score += 25
+            return (score, -o.cost)
+
+        affordable.sort(key=_score, reverse=True)
         return affordable[0]
 
 
@@ -262,6 +600,15 @@ class ScarletGambitTask(Operation):
     SHOP_COINS_ROI = Rect(345, 25, 485, 95)
     SHOP_INFORMANT_CAP_ROI = Rect(215, 115, 455, 290)
     SHOP_WAX_CAP_ROI = Rect(1500, 390, 1710, 470)
+    BOARD_WAX_CAP_ROI = Rect(1490, 310, 1720, 385)
+    BOARD_WAX_USE_ROI = Rect(1450, 320, 1800, 480)
+    BOARD_WAX_DESC_ROI = Rect(1240, 330, 1590, 530)
+    ROI_WAX_MODAL_HAND = Rect(360, 710, 1560, 950)
+    ROI_WAX_MODAL_PROMPT = Rect(640, 580, 1280, 680)
+    ROI_WAX_MODAL_CONFIRM = Rect(1080, 940, 1340, 1040)
+    ROI_WAX_MODAL_CANCEL = Rect(600, 940, 820, 1040)
+    PT_BOARD_WAX_SINGLE = Point(1610, 260)
+    BOARD_WAX_DOUBLE_PTS: tuple[Point, ...] = (Point(1555, 260), Point(1665, 260))
     SHOP_SLOTS: tuple[tuple[Rect, Point], ...] = (
         (Rect(442, 285, 945, 503), Point(860, 479)),
         (Rect(982, 285, 1485, 503), Point(1401, 479)),
@@ -275,7 +622,9 @@ class ScarletGambitTask(Operation):
         self._runs_completed: int = 0
         self._hands_played: int = 0
         self._items_bought: int = 0
+        self._wax_seals_used: int = 0
         self._rewards_claimed: int = 0
+        self._build = RunBuildState()
 
     @classmethod
     def parse_table_service_state(
@@ -375,7 +724,9 @@ class ScarletGambitTask(Operation):
                 category = "other"
 
             title = slot_hits[0][0].strip() or f"货槽{idx + 1}"
-            offers.append(ShopOffer(name=title, category=category, cost=cost, rect=click_rect))
+            offers.append(
+                ShopOffer(name=title, category=category, cost=cost, rect=click_rect, description=joined)
+            )
 
         return coins, inf_cap, offers
 
@@ -410,14 +761,14 @@ class ScarletGambitTask(Operation):
                 if o.name not in blocked_names
                 and not (informants_full and o.category == "informant")
                 and not (wax_full and o.category == "wax_seal")
-                and o.category in ("informant", "drink")
+                and o.category in ("informant", "drink", "wax_seal")
             ]
-            pick = ScarletGambitSolver.choose_shop_purchase(eligible, coins)
+            pick = ScarletGambitSolver.choose_shop_purchase(eligible, coins, build_state=self._build)
             if pick is None:
                 break
             self.ctx.log(
                 f"[红藤秘弈][桌边服务] 购买 {pick.category}「{pick.name}」"
-                f"（花费 {pick.cost}，当前线索 {coins}，知情者 {inf_cap or '?'}）"
+                f"（花费 {pick.cost}，当前线索 {coins}，知情者 {inf_cap or '?'}，火漆 {wax_cap or '?'}）"
             )
             self.ctx.controller.click_rect(pick.rect)
             # Drink purchase plays a ~3s hand-upgrade animation hiding the shop UI
@@ -428,8 +779,74 @@ class ScarletGambitTask(Operation):
             new_coins, _, _ = self.parse_table_service_state(hits)
             if new_coins is not None and new_coins < coins:
                 self._items_bought += 1
+                if pick.category == "drink":
+                    ht = self._build.apply_drink_upgrade(pick.name, pick.description)
+                    if ht:
+                        chips, mult = self._build.hand_table[ht]
+                        self.ctx.log(f"[红藤秘弈][构筑] 牌型 {ht} 升级 -> {chips}×{mult}")
+                elif pick.category == "informant":
+                    self._build.apply_informant(pick.name, pick.description)
+                elif pick.category == "wax_seal":
+                    self._build.record_wax_seal(pick.name, pick.description)
             else:
                 blocked_names.add(pick.name)
+
+    @staticmethod
+    def parse_displayed_difficulty(full_hits: list[tuple[str, float, Rect]]) -> int | None:
+        """Parse displayed stage difficulty (e.g. '难度II', '难度3') on Level Select screen."""
+        roman = {"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7, "VIII": 8}
+        for text, _conf, rect in full_hits:
+            if not (1320 <= rect.center.x <= 1720 and 90 <= rect.center.y <= 230):
+                continue
+            compact = text.replace(" ", "").upper()
+            m = re.search(r"难度([IVX]+|\d+)", compact)
+            if not m:
+                continue
+            token = m.group(1)
+            if token.isdigit():
+                return int(token)
+            if token in roman:
+                return roman[token]
+        return None
+
+    @classmethod
+    def is_in_active_match(cls, full_hits: list[tuple[str, float, Rect]]) -> bool:
+        """Return True if the frame is already inside an active Scarlet Gambit match or transition banner."""
+        for text, _conf, rect in full_hits:
+            compact = text.replace(" ", "")
+            if (
+                cls.ROI_ACTION_BAR.x1 <= rect.center.x <= cls.ROI_ACTION_BAR.x2
+                and cls.ROI_ACTION_BAR.y1 <= rect.center.y <= cls.ROI_ACTION_BAR.y2
+                and "出牌" in compact
+            ):
+                return True
+            if any(k in compact for k in ("桌边服务", "下一回合", "回合开始", "剩余出牌次数", "点击空白处继续")):
+                return True
+        return cls.is_final_settlement_screen(full_hits)
+
+    @classmethod
+    def is_in_scarlet_lobby_or_select(cls, full_hits: list[tuple[str, float, Rect]]) -> bool:
+        """Return True if the frame is on Scarlet Gambit lobby or level-select (including saved-run resume)."""
+        has_header = any(
+            40 <= r.center.x <= 320 and 20 <= r.center.y <= 120 and "红藤秘弈" in t.replace(" ", "")
+            for t, _, r in full_hits
+        )
+        if not has_header:
+            return False
+        for text, _conf, rect in full_hits:
+            compact = text.replace(" ", "")
+            if (
+                1480 <= rect.center.x <= 1860
+                and 860 <= rect.center.y <= 1050
+                and any(
+                    k in compact
+                    for k in ("继续挑战", "开始挑战", "挑战", "继续竞秘", "继续对局", "开始竞秘", "开始对局")
+                )
+            ):
+                return True
+            if 40 <= rect.center.x <= 320 and 45 <= rect.center.y <= 130 and "关卡选择" in compact:
+                return True
+        return False
 
     @classmethod
     def is_final_settlement_screen(cls, full_hits: list[tuple[str, float, Rect]]) -> bool:
@@ -512,31 +929,232 @@ class ScarletGambitTask(Operation):
         }
         return max(votes, key=lambda s: votes[s])
 
-    def _parse_hand_cards_from_ocr(self, frame: np.ndarray) -> list[PlayingCard]:
-        """Parse visible card ranks + real HSV suits from the cropped bottom hand row."""
-        hits = self.ctx.vision.ocr_rect(frame, self.ROI_HAND_AREA)
-        cards: list[PlayingCard] = []
+    @staticmethod
+    def _is_chaos_card_patch(frame: np.ndarray, slot_x: int, slot_y: int) -> bool:
+        """Detect monochrome marbled Chaos Seal (混沌印记) card in a missing 110px hand slot.
+
+        Calibrated on live 1920x1080 screenshot:
+        - Chaos card: S_mean ~0.0 (<=16), V_mean ~102 (55..175), gray_std ~31.7 (>=15), white_frac ~0.02 (<=0.32)
+        - Normal white card: V_mean >195, white_frac >0.65
+        - Empty green table felt: S_mean >40
+        """
+        h, w = frame.shape[:2]
+        y1 = max(0, min(h - 1, slot_y + 20))
+        y2 = max(y1 + 1, min(h, slot_y + 135))
+        x1 = max(0, min(w - 1, slot_x + 12))
+        x2 = max(x1 + 1, min(w, slot_x + 92))
+        patch = frame[y1:y2, x1:x2]
+        if patch.size < 400:
+            return False
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+        s_mean = float(hsv[:, :, 1].mean())
+        v_mean = float(hsv[:, :, 2].mean())
+        gray_std = float(gray.std())
+        white_frac = float((hsv[:, :, 2] > 200).mean())
+        return s_mean <= 16.0 and 55.0 <= v_mean <= 175.0 and gray_std >= 15.0 and white_frac <= 0.32
+
+    def _parse_hand_cards_from_ocr(
+        self,
+        frame: np.ndarray,
+        *,
+        roi: Rect | None = None,
+        y_min: int = 775,
+        y_max: int = 875,
+    ) -> list[PlayingCard]:
+        """Parse visible card ranks + real HSV suits + rankless Chaos (混沌印记) cards in the hand row."""
+        hits = self.ctx.vision.ocr_rect(frame, roi or self.ROI_HAND_AREA)
+        parsed: list[tuple[int, int, PlayingCard]] = []  # (x1, y1, card)
+        hand_total_hint = 0
         last_x = -999
         for text, _conf, rect in sorted(hits, key=lambda h: h[2].x1):
-            # Top-left rank row sits around y=785..870 (bottom-right upside-down rank is y>920)
-            if rect.y1 < 775 or rect.y1 > 875:
+            compact_t = text.replace(" ", "")
+            if rect.y1 >= 975 and "/" in compact_t:
+                m_cnt = re.search(r"(\d+)\s*/\s*(\d+)", compact_t)
+                if m_cnt:
+                    hand_total_hint = int(m_cnt.group(1))
+                continue
+            # Top-left rank row sits around y=785..870 on board (or y=735..820 in Wax Seal modal)
+            if rect.y1 < y_min or rect.y1 > y_max:
                 continue
             if rect.x1 < 420 or rect.x1 > 1480:
                 continue
             # Deduplicate split tokens on the same card (cards are ~110px apart)
             if rect.x1 - last_x < 55:
                 continue
-            cleaned = text.strip().upper().replace("O", "0").replace("I", "1")
+            raw = text.strip().upper()
+            cleaned = raw.replace("O", "0").replace("I", "1")
             m = re.search(r"(10|[2-9JQKA])", cleaned)
-            if not m:
-                continue
-            rank = RANK_MAP.get(m.group(1), 0)
+            if m:
+                rank = RANK_MAP.get(m.group(1), 0)
+            elif raw in ("I", "L", "|", "1"):
+                # OCR occasionally reads narrow 'J' as 'I' or '1' (no rank '1' exists in poker)
+                rank = 11
+            else:
+                rank = 0
             if rank >= 2:
                 suit = self._classify_card_suit(frame, rect)
                 card_rect = Rect(rect.x1 + 25, rect.y1 + 50, rect.x1 + 75, rect.y1 + 120)
-                cards.append(PlayingCard(rank=rank, suit=suit, index=len(cards), rect=card_rect))
+                parsed.append((rect.x1, rect.y1, PlayingCard(rank=rank, suit=suit, index=0, rect=card_rect)))
                 last_x = rect.x1
+
+        # Fill missing ~110px card slots containing monochrome marbled Chaos (混沌印记) Stone cards
+        if parsed:
+            pitch = 110
+            base_y = int(np.median([y for _, y, _ in parsed]))
+            candidate_xs: list[int] = []
+            # 1. Interior gaps between recognized cards
+            for i in range(len(parsed) - 1):
+                dx = parsed[i + 1][0] - parsed[i][0]
+                missing = round(dx / pitch) - 1
+                if 1 <= missing <= 4:
+                    step = dx / (missing + 1)
+                    for k in range(1, missing + 1):
+                        candidate_xs.append(int(round(parsed[i][0] + k * step)))
+            # 2. Left/right boundary slots when hand_total_hint exceeds parsed + interior gaps
+            if hand_total_hint > len(parsed) + len(candidate_xs):
+                first_x = parsed[0][0]
+                last_px = parsed[-1][0]
+                for step_k in (1, 2):
+                    lx = first_x - step_k * pitch
+                    rx = last_px + step_k * pitch
+                    if 450 <= lx <= 1450:
+                        candidate_xs.append(lx)
+                    if 450 <= rx <= 1450:
+                        candidate_xs.append(rx)
+
+            for cx in sorted(set(candidate_xs)):
+                if any(abs(cx - px) < 55 for px, _, _ in parsed):
+                    continue
+                if self._is_chaos_card_patch(frame, cx, base_y):
+                    c_rect = Rect(cx + 25, base_y + 50, cx + 75, base_y + 120)
+                    parsed.append(
+                        (
+                            cx,
+                            base_y,
+                            PlayingCard(rank=0, suit="X", index=0, bonus_chips=50, rect=c_rect, is_chaos=True),
+                        )
+                    )
+
+        parsed.sort(key=lambda item: item[0])
+        cards: list[PlayingCard] = []
+        for idx, (_x, _y, c) in enumerate(parsed):
+            cards.append(
+                PlayingCard(
+                    rank=c.rank,
+                    suit=c.suit,
+                    index=idx,
+                    bonus_chips=c.bonus_chips,
+                    rect=c.rect,
+                    is_chaos=c.is_chaos,
+                )
+            )
         return cards
+
+    @classmethod
+    def _parse_board_wax_cap(cls, full_hits: list[tuple[str, float, Rect]]) -> tuple[int, int] | None:
+        for text, _conf, rect in full_hits:
+            if (
+                cls.BOARD_WAX_CAP_ROI.x1 <= rect.center.x <= cls.BOARD_WAX_CAP_ROI.x2
+                and cls.BOARD_WAX_CAP_ROI.y1 <= rect.center.y <= cls.BOARD_WAX_CAP_ROI.y2
+            ):
+                m = re.search(r"(\d+)\s*/\s*(\d+)", text)
+                if m:
+                    return (int(m.group(1)), int(m.group(2)))
+        return None
+
+    def _try_use_wax_seals(
+        self,
+        full_hits: list[tuple[str, float, Rect]],
+        skipped_wax_names: set[str],
+    ) -> bool:
+        """Automatically apply beneficial Wax Seals (火漆印章) in the top-right tray before playing."""
+        wax_cap = self._parse_board_wax_cap(full_hits)
+        if wax_cap is None or wax_cap[0] <= 0:
+            return False
+
+        slot_pts = (self.PT_BOARD_WAX_SINGLE,) if wax_cap[0] == 1 else self.BOARD_WAX_DOUBLE_PTS
+        for pt in slot_pts:
+            if self.ctx.should_stop():
+                return False
+            self.ctx.controller.click(pt)
+            self.ctx.sleep(0.55)
+            f_tip = self.ctx.controller.capture()
+            use_btn = self._find_ocr_button(f_tip, ("使用",), self.BOARD_WAX_USE_ROI)
+            if use_btn is None:
+                continue
+
+            desc_hits = self.ctx.vision.ocr_rect(f_tip, self.BOARD_WAX_DESC_ROI)
+            seal_name = desc_hits[0][0].strip() if desc_hits else "火漆印章"
+            desc_text = " ".join(t for t, _, _ in desc_hits)
+            if seal_name in skipped_wax_names:
+                self.ctx.controller.click(Point(960, 480))
+                self.ctx.sleep(0.3)
+                continue
+
+            # Never auto-trigger purely destructive/downgrade seals (摧毁/移除/衰变)
+            if any(k in desc_text for k in ("摧毁", "移除", "删除", "衰变")):
+                self.ctx.log(f"[红藤秘弈][火漆] 跳过负面/摧毁型印章「{seal_name}」")
+                skipped_wax_names.add(seal_name)
+                self.ctx.controller.click(Point(960, 480))
+                self.ctx.sleep(0.3)
+                continue
+
+            self.ctx.log(f"[红藤秘弈][火漆] 使用「{seal_name}」（{desc_text[:28]}）")
+            self.ctx.controller.click_rect(use_btn)
+            self.ctx.sleep(0.85)
+            f_modal = self.ctx.controller.capture()
+            confirm_btn = self._find_ocr_button(f_modal, ("确认", "确定"), self.ROI_WAX_MODAL_CONFIRM)
+            cancel_btn = self._find_ocr_button(f_modal, ("取消",), self.ROI_WAX_MODAL_CANCEL)
+            if confirm_btn is not None:
+                prompt_text = " ".join(
+                    t for t, _, _ in self.ctx.vision.ocr_rect(f_modal, self.ROI_WAX_MODAL_PROMPT)
+                )
+                combined_desc = f"{desc_text} {prompt_text}"
+                m_cnt = re.search(r"(\d+)\s*张", combined_desc)
+                max_targets = min(3, max(1, int(m_cnt.group(1)))) if m_cnt else 1
+                target_suit = (
+                    RunBuildState.detect_suit_from_text(combined_desc) if "转换" in combined_desc else None
+                )
+                modal_cards = self._parse_hand_cards_from_ocr(
+                    f_modal, roi=self.ROI_WAX_MODAL_HAND, y_min=730, y_max=825
+                )
+                if not modal_cards:
+                    if cancel_btn is not None:
+                        self.ctx.controller.click_rect(cancel_btn)
+                        self.ctx.sleep(0.5)
+                    skipped_wax_names.add(seal_name)
+                    continue
+
+                non_chaos_modal = [c for c in modal_cards if not c.is_chaos]
+                pool = non_chaos_modal or modal_cards
+                if target_suit is not None:
+                    # Suit-conversion seal: convert highest-rank off-suit cards into target_suit for Flush
+                    candidates = [c for c in pool if c.suit != target_suit]
+                    candidates.sort(key=lambda c: c.rank, reverse=True)
+                    chosen = candidates[:max_targets] or pool[:1]
+                elif any(k in combined_desc for k in ("混沌", "无点数", "嬗变", "蛰伏", "留在手牌", "熄迹")):
+                    # Chaos (erases rank/suit -> +50 Stone) & Dormant (held-in-hand x1.5) belong on LOWEST ranks!
+                    chosen = sorted(pool, key=lambda c: c.rank)[:max_targets]
+                else:
+                    # Standard enhancement seals (升格/结晶/+chips/+mult): apply to highest-rank cards
+                    chosen = sorted(pool, key=lambda c: c.rank, reverse=True)[:max_targets]
+
+                for c in chosen:
+                    if c.rect is not None:
+                        self.ctx.controller.click_rect(c.rect)
+                        self.ctx.sleep(0.18)
+                self.ctx.controller.click_rect(confirm_btn)
+                self._wax_seals_used += 1
+                self.ctx.sleep(2.6)
+                return True
+
+            # Instant seal with no modal
+            self._wax_seals_used += 1
+            self.ctx.sleep(1.5)
+            return True
+
+        return False
 
     @operation_node(name="进入红藤秘弈大厅", is_start=True)
     def enter_scarlet_lobby(self) -> NodeResult:
@@ -555,21 +1173,11 @@ class ScarletGambitTask(Operation):
             self.ctx.controller.click(self.PT_SCARLET_BANNER)
             return NodeResult.ok("in_lobby")
 
-        # Already inside Scarlet Gambit lobby, level select, or active match?
+        # Already inside Scarlet Gambit lobby, level select, saved-run resume, or active match?
         pre_frame = self.ctx.controller.capture()
-        self.ctx.check_redline(pre_frame)
-        if (
-            (
-                self._find_ocr_button(pre_frame, ("红藤秘弈",), Rect(40, 20, 320, 120)) is not None
-                and (
-                    self._find_ocr_button(pre_frame, ("开始挑战", "挑战"), Rect(1480, 860, 1860, 1040)) is not None
-                    or self._find_ocr_button(pre_frame, ("开始竞秘", "开始对局"), Rect(1480, 880, 1860, 1050)) is not None
-                    or self._find_ocr_button(pre_frame, ("关卡选择",), Rect(40, 45, 320, 130)) is not None
-                )
-            )
-            or self._find_ocr_button(pre_frame, ("出牌",), self.ROI_ACTION_BAR) is not None
-            or self._find_ocr_button(pre_frame, ("桌边服务", "下一回合")) is not None
-        ):
+        pre_hits = self.ctx.vision.ocr_text(pre_frame)
+        self.ctx.check_redline(pre_frame, ocr_hits=pre_hits)
+        if self.is_in_active_match(pre_hits) or self.is_in_scarlet_lobby_or_select(pre_hits):
             return NodeResult.ok("in_lobby")
 
         self.ctx.goto_screen("main_menu")
@@ -629,9 +1237,10 @@ class ScarletGambitTask(Operation):
             if self.ctx.should_stop():
                 break
             self.ctx.wait_if_paused()
-            self.ctx.log(f"[红藤秘弈] 开始第 {run_idx}/{target_runs} 局（难度 {cfg.difficulty}）")
+            self._build.reset()
 
             if self.ctx.dry_run:
+                self.ctx.log(f"[红藤秘弈] 开始第 {run_idx}/{target_runs} 局")
                 sample_hand = [
                     PlayingCard(14, "S", 0),
                     PlayingCard(14, "H", 1),
@@ -650,39 +1259,58 @@ class ScarletGambitTask(Operation):
                     self._rewards_claimed += 1
                 continue
 
-            # Click Challenge (if in lobby) -> Level Select -> Begin (skip if already inside an active match)
+            # Click Challenge/Resume (if in lobby) -> Level Select -> Begin/Resume (skip if already in match)
             frame = self.ctx.controller.capture()
-            self.ctx.check_redline(frame)
-            already_in_match = (
-                self._find_ocr_button(frame, ("出牌",), self.ROI_ACTION_BAR) is not None
-                or self._find_ocr_button(frame, ("桌边服务", "下一回合")) is not None
-            )
+            init_hits = self.ctx.vision.ocr_text(frame)
+            self.ctx.check_redline(frame, ocr_hits=init_hits)
+            already_in_match = self.is_in_active_match(init_hits)
+            if already_in_match:
+                self.ctx.log(f"[红藤秘弈] 第 {run_idx}/{target_runs} 局：检测到进行中的对局/回合界面，直接无缝接管")
             if not already_in_match:
                 already_level_select = (
-                    self._find_ocr_button(frame, ("开始竞秘", "开始对局"), Rect(1480, 880, 1860, 1050)) is not None
+                    self._find_ocr_button(
+                        frame, ("继续竞秘", "继续对局", "开始竞秘", "开始对局"), Rect(1480, 880, 1860, 1050)
+                    )
+                    is not None
                     or self._find_ocr_button(frame, ("关卡选择",), Rect(40, 45, 320, 130)) is not None
                 )
                 if not already_level_select:
-                    btn_chal = self._find_ocr_button(frame, ("开始挑战", "挑战"))
+                    btn_resume = self._find_ocr_button(frame, ("继续挑战",))
+                    btn_chal = btn_resume or self._find_ocr_button(frame, ("开始挑战", "挑战"))
+                    if btn_resume is not None:
+                        self.ctx.log(f"[红藤秘弈] 第 {run_idx}/{target_runs} 局：大厅检测到未完成存档，点击「继续挑战」续接")
                     (
                         self.ctx.controller.click_rect(btn_chal)
                         if btn_chal
                         else self.ctx.controller.click(self.PT_LOBBY_CHALLENGE)
                     )
-                    self.ctx.sleep(1.2)
+                    self.ctx.sleep(2.4 if btn_resume is not None else 1.2)
                     frame = self.ctx.controller.capture()
+                    init_hits = self.ctx.vision.ocr_text(frame)
+                    # Clicking 继续挑战 may jump straight into the active match!
+                    if self.is_in_active_match(init_hits):
+                        already_in_match = True
 
+            if not already_in_match:
                 btn_ok = self._find_ocr_button(frame, ("确定",))
                 if btn_ok is not None and btn_ok.y1 > 850:
                     self.ctx.controller.click_rect(btn_ok)
                     self.ctx.sleep(1.0)
                     frame = self.ctx.controller.capture()
-                btn_begin = self._find_ocr_button(frame, ("开始竞秘", "开始对局", "开始", "进入"))
+                self.ctx.log(f"[红藤秘弈] 开始第 {run_idx}/{target_runs} 局")
+                btn_begin = self._find_ocr_button(
+                    frame, ("继续竞秘", "继续对局", "开始竞秘", "开始对局", "开始", "进入")
+                )
+                if btn_begin is not None and "继续" in "".join(
+                    t for t, _, _ in self.ctx.vision.ocr_rect(frame, btn_begin)
+                ):
+                    self.ctx.log("[红藤秘弈] 关卡页检测到未完成对局，点击续接")
                 self.ctx.controller.click_rect(btn_begin) if btn_begin else self.ctx.controller.click(self.PT_LEVEL_BEGIN)
                 self.ctx.sleep(5.5)
 
             rounds_played = 0
             speed_toggled = False
+            skipped_wax_names: set[str] = set()
             deadline = time.monotonic() + 720.0
             while time.monotonic() < deadline and rounds_played < cfg.max_rounds_per_run and not self.ctx.should_stop():
                 self.ctx.wait_if_paused()
@@ -740,6 +1368,7 @@ class ScarletGambitTask(Operation):
                     else:
                         self.ctx.controller.click(self.PT_SHOP_NEXT_ROUND)
                     rounds_played += 1
+                    skipped_wax_names.clear()
                     self.ctx.sleep(2.6)
                     continue
 
@@ -761,8 +1390,9 @@ class ScarletGambitTask(Operation):
                 # Active match board: use dedicated cropped hand OCR + real HSV suit detection
                 play_btn = _hit(("出牌",), self.ROI_ACTION_BAR)
                 if play_btn is not None:
-                    # Parse discards_left and score_gap from HUD
+                    # Parse discards_left, hands_left, and score_gap from HUD
                     discards_left = 0
+                    hands_left = 4
                     discard_btn: Rect | None = None
                     my_score = 0
                     opp_score = 0
@@ -771,12 +1401,16 @@ class ScarletGambitTask(Operation):
                         if (
                             self.ROI_ACTION_BAR.x1 <= rect.center.x <= self.ROI_ACTION_BAR.x2
                             and self.ROI_ACTION_BAR.y1 <= rect.center.y <= self.ROI_ACTION_BAR.y2
-                            and "弃牌" in compact
                         ):
-                            discard_btn = rect
-                            m_d = re.search(r"(\d+)", compact)
-                            if m_d:
-                                discards_left = int(m_d.group(1))
+                            if "弃牌" in compact:
+                                discard_btn = rect
+                                m_d = re.search(r"(\d+)", compact)
+                                if m_d:
+                                    discards_left = int(m_d.group(1))
+                            elif "出牌" in compact:
+                                m_h = re.search(r"(\d+)", compact)
+                                if m_h:
+                                    hands_left = int(m_h.group(1))
                         elif "我方" in compact:
                             m_s = re.search(r"(\d+)", compact)
                             if m_s:
@@ -790,6 +1424,23 @@ class ScarletGambitTask(Operation):
                     if opp_score > 0 and my_score >= opp_score:
                         self.ctx.sleep(1.2)
                         continue
+
+                    # Apply any beneficial Wax Seal (火漆印章) before deciding discards / plays
+                    if self._try_use_wax_seals(full_hits, skipped_wax_names):
+                        continue
+
+                    # If any hand card is already pre-selected/raised (y1 in 730..775), click 重置 first
+                    raised_hits = [
+                        r
+                        for t, _, r in full_hits
+                        if 460 <= r.x1 <= 1450 and 730 <= r.y1 <= 775 and re.search(r"(10|[2-9JQKAI])", t.upper())
+                    ]
+                    if raised_hits:
+                        reset_btn = _hit(("重置",), Rect(280, 760, 420, 860))
+                        if reset_btn is not None:
+                            self.ctx.controller.click_rect(reset_btn)
+                            self.ctx.sleep(0.45)
+                            continue
 
                     score_gap = max(0, opp_score - my_score)
                     cards = self._parse_hand_cards_from_ocr(frame)
@@ -807,7 +1458,11 @@ class ScarletGambitTask(Operation):
                     if cards:
                         discard_indices = (
                             ScarletGambitSolver.choose_discard_indices(
-                                cards, discards_left=discards_left, score_gap=score_gap
+                                cards,
+                                discards_left=discards_left,
+                                score_gap=score_gap,
+                                build_state=self._build,
+                                hands_left=hands_left,
                             )
                             if discards_left > 0 and discard_btn is not None
                             else []
@@ -827,8 +1482,8 @@ class ScarletGambitTask(Operation):
                             self.ctx.sleep(2.2)
                             continue
 
-                        best = ScarletGambitSolver.choose_best_play(cards)
-                        hand_str = " ".join(f"{c.rank}{c.suit}" for c in cards)
+                        best = ScarletGambitSolver.choose_best_play(cards, build_state=self._build)
+                        hand_str = " ".join("混沌" if c.is_chaos else f"{c.rank}{c.suit}" for c in cards)
                         self.ctx.log(
                             f"[红藤秘弈] 手牌[{hand_str}] -> 出牌 {best.hand_type} (预估 {best.expected_score})，共 {len(best.indices)} 张"
                         )
@@ -869,13 +1524,28 @@ class ScarletGambitTask(Operation):
             if cfg.claim_rewards and not no_reward and claim_btn is not None:
                 self.ctx.log("[红藤秘弈] 结算：点击领取奖励")
                 self.ctx.controller.click_rect(claim_btn)
-                self._rewards_claimed += 1
                 self.ctx.sleep(2.2)
+                frame = self.ctx.controller.capture()
+                # If 空闲行程不足 popped up and refill is disabled, cancel and fall back to 跳过
+                refill_hits = self.ctx.vision.ocr_rect(frame, self.ROI_REFILL_MODAL)
+                refill_txt = " ".join(t for t, _, _ in refill_hits)
+                if any(k in refill_txt for k in ("空闲行程不足", "补充空闲行程")) and not cfg.allow_schedule_refill:
+                    self.ctx.log("[红藤秘弈] 🛡 空闲行程不足且未开启自动补充，取消补充并跳过领奖")
+                    self.ctx.controller.key_press("esc")
+                    self.ctx.sleep(1.0)
+                    frame = self.ctx.controller.capture()
+                    fallback_skip = self._find_ocr_button(frame, ("跳过并退出", "跳过"), bottom_bar)
+                    if fallback_skip is not None:
+                        self.ctx.controller.click_rect(fallback_skip)
+                        self.ctx.sleep(1.8)
+                        frame = self.ctx.controller.capture()
+                else:
+                    self._rewards_claimed += 1
             elif skip_btn is not None:
-                self.ctx.log("[红藤秘弈] 结算：零消耗模式，点击跳过")
+                self.ctx.log("[红藤秘弈] 结算：未勾选领奖，点击跳过")
                 self.ctx.controller.click_rect(skip_btn)
                 self.ctx.sleep(1.8)
-            frame = self.ctx.controller.capture()
+                frame = self.ctx.controller.capture()
 
         # Step 2: Final summary screen (退出 vs 重新挑战)
         exit_btn = self._find_ocr_button(frame, ("返回大厅", "退出"), bottom_bar)

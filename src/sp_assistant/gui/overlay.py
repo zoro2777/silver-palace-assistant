@@ -16,6 +16,7 @@ class OverlayHUD(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._lines: deque[str] = deque(maxlen=5)
+        self._dock_anchor: tuple[int, int, int, int] | None = None
 
         self.setWindowTitle("白银之城小助手 · 悬浮状态栏")
         self.setWindowFlags(
@@ -28,6 +29,7 @@ class OverlayHUD(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setWindowOpacity(0.80)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -37,8 +39,8 @@ class OverlayHUD(QWidget):
         self.panel.setStyleSheet(
             """
             #hudPanel {
-                background-color: rgba(16, 22, 34, 212);
-                border: 1px solid rgba(168, 198, 240, 140);
+                background-color: rgba(16, 22, 34, 125);
+                border: 1px solid rgba(168, 198, 240, 82);
                 border-radius: 10px;
             }
             QLabel {
@@ -102,11 +104,24 @@ class OverlayHUD(QWidget):
         super().showEvent(event)
         self._apply_win32_click_through()
 
-    def dock_to_game_window(self, client_left: int, client_top: int, client_width: int) -> None:
-        """Align the HUD neatly inside the top-right corner of the game window."""
+    def dock_to_game_window(
+        self,
+        client_left: int,
+        client_top: int,
+        client_width: int,
+        client_height: int = 1080,
+    ) -> None:
+        """Align the HUD neatly inside the bottom-left corner of the game window."""
+        self._dock_anchor = (client_left, client_top, client_width, client_height)
+        self._reposition_to_anchor()
+
+    def _reposition_to_anchor(self) -> None:
         self.adjustSize()
-        x = max(12, client_left + client_width - self.width() - 18)
-        y = max(12, client_top + 68)
+        if self._dock_anchor is None:
+            return
+        client_left, client_top, _client_width, client_height = self._dock_anchor
+        x = max(12, client_left + 16)
+        y = max(12, client_top + client_height - self.height() - 18)
         self.move(x, y)
 
     def set_status(self, text: str, state: str = "running") -> None:
@@ -131,10 +146,10 @@ class OverlayHUD(QWidget):
     def push_log(self, line: str) -> None:
         self._lines.append(line)
         self.log_label.setText("\n".join(self._lines))
-        self.adjustSize()
+        self._reposition_to_anchor()
 
     def reset_logs(self, header_msg: str = "准备启动一条龙...") -> None:
         self._lines.clear()
         self._lines.append(header_msg)
         self.log_label.setText(header_msg)
-        self.adjustSize()
+        self._reposition_to_anchor()
