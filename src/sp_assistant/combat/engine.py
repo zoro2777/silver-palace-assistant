@@ -743,7 +743,7 @@ class AutoBattleOperator:
                 return max(cur_sim, time.monotonic() - start_wall)
             return cur_sim
 
-        # Launch ZZZ-OD-style 30Hz async flash watcher during live combat
+        # Launch ZZZ-OD-style 30Hz async AV-fused flash watcher during live combat
         if emit_to_controller and not self.ctx.dry_run:
             model_dir = self.ctx.assets_dir / "models" / "flash_classifier"
             detector = FlashClassifierDetector(model_dir=model_dir)
@@ -754,6 +754,7 @@ class AutoBattleOperator:
                 cooldown_sec=1.05,
                 global_cooldown_sec=0.95,
                 event_ttl_sec=0.45,
+                enable_audio=getattr(self.ctx.profile.window, "enable_audio_visual_flash", True),
             )
             self._flash_watcher.start()
 

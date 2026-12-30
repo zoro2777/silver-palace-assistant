@@ -19,6 +19,7 @@ from typing import Literal
 import cv2
 import numpy as np
 
+from sp_assistant.combat.audio_detector import WasapiAudioCueWatcher
 from sp_assistant.core.resolution import Rect
 from sp_assistant.core.win_controller import GameController
 
@@ -125,6 +126,8 @@ class FlashClassifierDetector:
         spike_min_cluster: int = 200,
         spike_min_delta: int = 180,
         direct_min_cluster: int = 480,
+        av_spike_min_cluster: int = 125,
+        av_spike_min_delta: int = 115,
     ) -> None:
         self.roi = roi
         self.downscale = downscale
@@ -132,6 +135,8 @@ class FlashClassifierDetector:
         self.spike_min_cluster = spike_min_cluster
         self.spike_min_delta = spike_min_delta
         self.direct_min_cluster = direct_min_cluster
+        self.av_spike_min_cluster = av_spike_min_cluster
+        self.av_spike_min_delta = av_spike_min_delta
         self._onnx = _OptionalOnnxFlashClassifier(model_dir=model_dir)
         self._yellow_ema: float | None = None
         self._red_ema: float | None = None
@@ -148,11 +153,13 @@ class FlashClassifierDetector:
         color_mask: np.ndarray,
         core_mask: np.ndarray,
         *,
+        min_cluster_area: int | None = None,
         min_core_px: int = 14,
     ) -> tuple[int, int]:
         """Return (best_cluster_area, total_mask_pixels) for clusters backed by a bright core."""
+        area_floor = self.spike_min_cluster if min_cluster_area is None else min_cluster_area
         total_px = int(cv2.countNonZero(color_mask))
-        if total_px < self.spike_min_cluster:
+        if total_px < area_floor:
             return 0, total_px
 
         closed = cv2.morphologyEx(color_mask, cv2.MORPH_CLOSE, self._kernel)
@@ -162,7 +169,7 @@ class FlashClassifierDetector:
 
         for idx in range(1, num_labels):
             area = int(stats[idx, cv2.CC_STAT_AREA])
-            if area < self.spike_min_cluster:
+            if area < area_floor:
                 continue
             x = int(stats[idx, cv2.CC_STAT_LEFT])
             y = int(stats[idx, cv2.CC_STAT_TOP])
@@ -183,6 +190,7 @@ class FlashClassifierDetector:
         now: float | None = None,
         *,
         use_temporal: bool = True,
+        audio_cue_recent: bool = False,
     ) -> FlashDetectionResult:
         """Classify a 1080p BGR combat frame as 'yellow', 'red', or None."""
         ts = time.perf_counter() if now is None else now
@@ -219,14 +227,19 @@ class FlashClassifierDetector:
         active_core_mask = white_core_mask if use_temporal else bright_core_mask
 
         # Yellow/Gold starburst rays (H 19..36 excludes orange fire VFX H 8..18!)
+        cluster_floor = self.av_spike_min_cluster if audio_cue_recent else self.spike_min_cluster
         yellow_mask = cv2.inRange(hsv, np.array([19, 155, 225]), np.array([36, 255, 255]))
-        y_cluster, y_total = self._find_best_starburst_cluster(yellow_mask, active_core_mask)
+        y_cluster, y_total = self._find_best_starburst_cluster(
+            yellow_mask, active_core_mask, min_cluster_area=cluster_floor
+        )
 
         # Crimson/Red starburst rays (H 0..6 or 174..180 excludes orange fire VFX!)
         red_lo = cv2.inRange(hsv, np.array([0, 170, 215]), np.array([6, 255, 255]))
         red_hi = cv2.inRange(hsv, np.array([174, 170, 215]), np.array([180, 255, 255]))
         red_mask = cv2.bitwise_or(red_lo, red_hi)
-        r_cluster, r_total = self._find_best_starburst_cluster(red_mask, active_core_mask)
+        r_cluster, r_total = self._find_best_starburst_cluster(
+            red_mask, active_core_mask, min_cluster_area=cluster_floor
+        )
 
         # Temporal spike calculation against rolling EMA baseline
         self._frame_count += 1
@@ -256,17 +269,26 @@ class FlashClassifierDetector:
             and y_spike >= self.spike_min_delta
             and y_total >= max(self.spike_min_cluster, int(y_base * 1.85))
         )
+        yellow_av_hit = (
+            use_temporal
+            and audio_cue_recent
+            and self._frame_count >= 2
+            and y_cluster >= self.av_spike_min_cluster
+            and y_spike >= self.av_spike_min_delta
+            and y_total >= max(self.av_spike_min_cluster, int(y_base * 1.45))
+        )
         yellow_direct_hit = (not use_temporal) and y_cluster >= self.direct_min_cluster
 
-        if yellow_spike_hit or yellow_direct_hit:
+        if yellow_spike_hit or yellow_av_hit or yellow_direct_hit:
             score = min(1.0, max(y_cluster / max(1, self.direct_min_cluster), y_spike / 450.0))
+            src = "av_fusion" if (yellow_av_hit and not yellow_spike_hit) else "cv"
             return FlashDetectionResult(
                 "yellow",
                 score=round(score, 3),
                 cluster_area=y_cluster,
                 spike_area=y_spike,
                 timestamp=ts,
-                source="cv",
+                source=src,
             )
 
         red_spike_hit = (
@@ -276,17 +298,26 @@ class FlashClassifierDetector:
             and r_spike >= self.spike_min_delta
             and r_total >= max(self.spike_min_cluster, int(r_base * 1.85))
         )
+        red_av_hit = (
+            use_temporal
+            and audio_cue_recent
+            and self._frame_count >= 2
+            and r_cluster >= self.av_spike_min_cluster
+            and r_spike >= self.av_spike_min_delta
+            and r_total >= max(self.av_spike_min_cluster, int(r_base * 1.45))
+        )
         red_direct_hit = (not use_temporal) and r_cluster >= self.direct_min_cluster
 
-        if red_spike_hit or red_direct_hit:
+        if red_spike_hit or red_av_hit or red_direct_hit:
             score = min(1.0, max(r_cluster / max(1, self.direct_min_cluster), r_spike / 450.0))
+            src = "av_fusion" if (red_av_hit and not red_spike_hit) else "cv"
             return FlashDetectionResult(
                 "red",
                 score=round(score, 3),
                 cluster_area=r_cluster,
                 spike_area=r_spike,
                 timestamp=ts,
-                source="cv",
+                source=src,
             )
 
         return FlashDetectionResult(None, timestamp=ts, source="cv")
@@ -308,6 +339,8 @@ class AsyncFlashWatcher:
         cooldown_sec: float = 1.05,
         global_cooldown_sec: float = 0.95,
         event_ttl_sec: float = 0.45,
+        enable_audio: bool = False,
+        audio_watcher: WasapiAudioCueWatcher | None = None,
     ) -> None:
         self.controller = controller
         self.detector = detector or FlashClassifierDetector()
@@ -315,6 +348,10 @@ class AsyncFlashWatcher:
         self.cooldown_sec = max(0.15, float(cooldown_sec))
         self.global_cooldown_sec = max(0.15, float(global_cooldown_sec))
         self.event_ttl_sec = max(0.15, float(event_ttl_sec))
+        self.enable_audio = enable_audio
+        self._audio_watcher: WasapiAudioCueWatcher | None = audio_watcher or (
+            WasapiAudioCueWatcher() if enable_audio else None
+        )
 
         self._stop_event = threading.Event()
         self._check_lock = threading.Lock()
@@ -329,6 +366,7 @@ class AsyncFlashWatcher:
         self.frames_checked: int = 0
         self.yellow_detections: int = 0
         self.red_detections: int = 0
+        self.av_fused_detections: int = 0
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -338,11 +376,14 @@ class AsyncFlashWatcher:
         self.frames_checked = 0
         self.yellow_detections = 0
         self.red_detections = 0
+        self.av_fused_detections = 0
         with self._state_lock:
             self._pending_cue = None
             self._pending_expires_at = 0.0
             self._last_trigger_at = {"parry_flash": -1e9, "red_flash": -1e9}
             self._last_any_trigger_at = -1e9
+        if self._audio_watcher is not None and self.enable_audio:
+            self._audio_watcher.start()
         self._thread = threading.Thread(target=self._loop, name="sp_flash_watcher", daemon=True)
         self._thread.start()
 
@@ -351,6 +392,8 @@ class AsyncFlashWatcher:
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=0.5)
         self._thread = None
+        if self._audio_watcher is not None:
+            self._audio_watcher.stop()
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
@@ -358,7 +401,17 @@ class AsyncFlashWatcher:
             if self._check_lock.acquire(blocking=False):
                 try:
                     frame = self.controller.capture_fast()
-                    res = self.detector.detect(frame, now=t0, use_temporal=True)
+                    audio_recent = (
+                        self._audio_watcher.get_recent_cue(now=t0, window_sec=0.20) is not None
+                        if self._audio_watcher is not None
+                        else False
+                    )
+                    res = self.detector.detect(
+                        frame,
+                        now=t0,
+                        use_temporal=True,
+                        audio_cue_recent=audio_recent,
+                    )
                     self.frames_checked += 1
                     if res.kind is not None:
                         cue = "parry_flash" if res.kind == "yellow" else "red_flash"
@@ -374,6 +427,8 @@ class AsyncFlashWatcher:
                                     self.yellow_detections += 1
                                 else:
                                     self.red_detections += 1
+                                if res.source == "av_fusion":
+                                    self.av_fused_detections += 1
                 except Exception:
                     pass
                 finally:

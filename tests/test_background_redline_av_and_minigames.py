@@ -1,0 +1,326 @@
+"""Tests for 2D background mode, RedlineGuard, WASAPI AV flash fusion, and minigame modules."""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+import pytest
+
+from sp_assistant.combat.audio_detector import (
+    AudioFlashCue,
+    AudioSpectralAnalyzer,
+    WasapiAudioCueWatcher,
+)
+from sp_assistant.combat.flash_detector import AsyncFlashWatcher, FlashClassifierDetector
+from sp_assistant.core.context import SPContext
+from sp_assistant.core.operation import OpStatus
+from sp_assistant.core.redline_guard import RedlineGuard, RedlineViolationError
+from sp_assistant.core.resolution import Rect
+from sp_assistant.core.win_controller import MockGameController, Win32GameController
+from sp_assistant.tasks.coffee_workshop import (
+    CoffeeQTEAnalyzer,
+    CoffeeRecipeMatcher,
+    CoffeeWorkshopTask,
+)
+from sp_assistant.tasks.one_dragon import run_one_dragon
+from sp_assistant.tasks.scarlet_gambit import (
+    PlayingCard,
+    ScarletGambitSolver,
+    ScarletGambitTask,
+    ShopOffer,
+)
+
+
+def test_background_2d_flag_and_foreground_scope_nesting():
+    ctrl = Win32GameController(background_2d=True)
+    assert ctrl.use_background_messages is True
+    # Simulate entering 3D foreground_scope depth directly (no live game window needed)
+    ctrl._fg_scope_depth += 1
+    assert ctrl.use_background_messages is False
+    ctrl._fg_scope_depth -= 1
+    assert ctrl.use_background_messages is True
+
+    mock_ctrl = MockGameController()
+    assert mock_ctrl.fg_scope_entries == 0
+    with mock_ctrl.foreground_scope():
+        assert mock_ctrl.in_foreground_scope is True
+        with mock_ctrl.foreground_scope():
+            assert mock_ctrl.in_foreground_scope is True
+        assert mock_ctrl.in_foreground_scope is True
+    assert mock_ctrl.in_foreground_scope is False
+    assert mock_ctrl.fg_scope_entries == 2
+
+
+def test_redline_guard_blocks_payment_gacha_and_evacuates():
+    guard = RedlineGuard(enabled=True)
+
+    # Benign screens pass cleanly
+    benign = [("待办事项", 0.99, Rect(80, 40, 220, 90)), ("跳过剧情", 0.98, Rect(1200, 820, 1340, 870))]
+    assert guard.scan_ocr_hits(benign) is None
+
+    # Payment hit
+    v_pay = guard.scan_ocr_hits([("购买哲人石 ¥648", 0.99, Rect(400, 300, 700, 360))])
+    assert v_pay is not None and v_pay.category == "payment"
+
+    # Gacha hit
+    v_gacha = guard.scan_ocr_hits([("破幕10次", 0.98, Rect(1400, 900, 1650, 960))])
+    assert v_gacha is not None and v_gacha.category == "gacha"
+
+    # Crystal refill hit
+    v_crys = guard.scan_ocr_hits([("消耗反应釜晶体补充精力", 0.99, Rect(600, 500, 1100, 560))])
+    assert v_crys is not None and v_crys.category == "crystal_refill"
+
+    # Full evacuation raises RedlineViolationError and presses ESC
+    ctx = SPContext(dry_run=True)
+    with pytest.raises(RedlineViolationError):
+        guard.guard_and_evacuate(ctx, ocr_hits=[("破幕10次", 0.99, Rect(100, 100, 200, 140))])
+    assert any(a.kind == "key_press" and a.payload["key"] == "esc" for a in ctx.controller.actions)
+
+
+def test_audio_spectral_analyzer_and_av_flash_fusion():
+    sr = 48000
+    n = 1024
+    t = np.arange(n, dtype=np.float32) / sr
+    analyzer = AudioSpectralAnalyzer(sample_rate=sr)
+
+    # 1. Baseline low-frequency combat rumble (250Hz + 400Hz) -> should NOT trigger
+    rumble = 0.08 * np.sin(2 * np.pi * 250.0 * t) + 0.05 * np.sin(2 * np.pi * 400.0 * t)
+    assert analyzer.process_pcm(rumble, now=1.0) is None
+    assert analyzer.process_pcm(rumble, now=1.05) is None
+
+    # 2. Sharp metallic parry ding at 4200Hz superimposed -> MUST trigger AudioFlashCue
+    ding = rumble + 0.28 * np.sin(2 * np.pi * 4200.0 * t)
+    cue = analyzer.process_pcm(ding, now=1.10)
+    assert cue is not None
+    assert cue.hf_ratio >= 0.30
+    assert cue.strength > 0.5
+
+    # 3. AV Fusion catches a subtle 150px yellow starburst ONLY when audio_cue_recent=True
+    detector = FlashClassifierDetector(
+        spike_min_cluster=200,
+        spike_min_delta=180,
+        av_spike_min_cluster=120,
+        av_spike_min_delta=110,
+    )
+    blank = np.full((1080, 1920, 3), 25, dtype=np.uint8)
+    assert detector.detect(blank, now=0.0, use_temporal=True).kind is None
+
+    # Create a localized yellow starburst of ~160px after 0.5x downscale (below 200px pure-CV threshold!)
+    subtle = blank.copy()
+    cv2.circle(subtle, (960, 500), 15, (0, 235, 255), -1)  # vivid golden-yellow BGR (H~27)
+    cv2.circle(subtle, (960, 500), 6, (250, 252, 255), -1)  # white-hot core
+
+    # Without audio cue -> rejected (below pure-CV 200px floor)
+    res_cv_only = detector.detect(subtle, now=0.04, use_temporal=True, audio_cue_recent=False)
+    assert res_cv_only.kind is None
+
+    # Reset baseline & test WITH recent audio cue -> AV fusion fires!
+    detector.reset()
+    detector.detect(blank, now=0.0, use_temporal=True)
+    res_av = detector.detect(subtle, now=0.04, use_temporal=True, audio_cue_recent=True)
+    assert res_av.kind == "yellow"
+    assert res_av.source == "av_fusion"
+
+    # Also verify WasapiAudioCueWatcher cue injection window
+    aw = WasapiAudioCueWatcher()
+    aw.inject_cue(AudioFlashCue(timestamp=10.0, strength=0.9, hf_ratio=0.75, rms=0.12))
+    assert aw.get_recent_cue(now=10.12, window_sec=0.20) is not None
+    assert aw.get_recent_cue(now=10.35, window_sec=0.20) is None
+    _ = AsyncFlashWatcher(MockGameController(), enable_audio=False, audio_watcher=aw)
+
+
+def test_coffee_workshop_matcher_qte_and_dry_run():
+    clicks = CoffeeRecipeMatcher.plan_clicks(
+        ["果香型", "中杯", "牛奶", "琥珀焦糖"],
+        [
+            ("木香型", Rect(1760, 240, 1830, 300)),
+            ("果香型", Rect(1480, 240, 1540, 300)),
+            ("中杯", Rect(1625, 465, 1685, 525)),
+            ("牛奶", Rect(1480, 240, 1540, 300)),
+            ("琥珀焦糖", Rect(1755, 465, 1835, 525)),
+        ],
+    )
+    assert [k for k, _ in clicks] == ["fruity_bean", "cup_medium", "milk", "caramel_syrup"]
+
+    # Synthetic QTE bar with golden target zone at [0.40..0.60] and white needle at 0.50
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    bar_roi = Rect(600, 760, 1200, 820)
+    frame[770:810, 840:960] = (0, 215, 255)  # golden zone (BGR -> H~25)
+    frame[765:815, 898:904] = (255, 255, 255)  # bright white needle at x=900 (0.50)
+    gauge = CoffeeQTEAnalyzer.analyze_horizontal_bar(frame, bar_roi)
+    assert gauge.detected is True
+    assert gauge.in_target_zone is True
+
+    # Dry-run execution enters foreground_scope for 3D counter approach and defaults to 0 rewards claimed
+    ctx = SPContext(dry_run=True)
+    ctx.profile.coffee_workshop.enabled = True
+    ctx.profile.coffee_workshop.claim_rewards = False
+    res = CoffeeWorkshopTask(ctx).execute()
+    assert res.status == OpStatus.SUCCESS
+    assert res.data["runs_completed"] == 1
+    assert res.data["rewards_claimed"] == 0
+    assert ctx.controller.fg_scope_entries >= 1
+
+
+def test_scarlet_gambit_poker_solver_and_one_dragon_integration():
+    # 1. Full house beats two pair
+    hand_fh = [
+        PlayingCard(14, "S", 0),
+        PlayingCard(14, "H", 1),
+        PlayingCard(14, "D", 2),
+        PlayingCard(13, "S", 3),
+        PlayingCard(13, "H", 4),
+        PlayingCard(5, "C", 5),
+        PlayingCard(2, "C", 6),
+    ]
+    best_fh = ScarletGambitSolver.choose_best_play(hand_fh)
+    assert best_fh.hand_type == "full_house"
+    assert len(best_fh.indices) == 5
+
+    # 2. Ace-low straight (A-2-3-4-5)
+    hand_wheel = [
+        PlayingCard(14, "S", 0),
+        PlayingCard(2, "H", 1),
+        PlayingCard(3, "D", 2),
+        PlayingCard(4, "C", 3),
+        PlayingCard(5, "S", 4),
+    ]
+    best_wheel = ScarletGambitSolver.choose_best_play(hand_wheel)
+    assert best_wheel.hand_type == "straight"
+
+    # 3. Discard planner preserves 4-card flush draw and discards off-suit junk
+    hand_draw = [
+        PlayingCard(14, "H", 0),
+        PlayingCard(11, "H", 1),
+        PlayingCard(9, "H", 2),
+        PlayingCard(6, "H", 3),
+        PlayingCard(3, "C", 4),
+        PlayingCard(4, "D", 5),
+        PlayingCard(7, "S", 6),
+    ]
+    discards = ScarletGambitSolver.choose_discard_indices(hand_draw, discards_left=2, score_gap=300)
+    assert set(discards) == {4, 5, 6}
+
+    # 4. Shop heuristic prioritizes informant > drink > wax_seal within coins
+    offers = [
+        ShopOffer("火漆", "wax_seal", 3, Rect(100, 100, 200, 200)),
+        ShopOffer("桌边饮品", "drink", 4, Rect(220, 100, 320, 200)),
+        ShopOffer("高级线人", "informant", 6, Rect(340, 100, 440, 200)),
+    ]
+    assert ScarletGambitSolver.choose_shop_purchase(offers, coins=6).name == "高级线人"
+    assert ScarletGambitSolver.choose_shop_purchase(offers, coins=5).name == "桌边饮品"
+
+    # 5. Table Service 2x2 OCR parsing & Informant priority + 5/5 cap + Wax Seal / OCR glitch handling
+    shop_hits = [
+        ("14", 0.99, Rect(384, 45, 414, 70)),
+        ("知情者 2/5", 0.99, Rect(260, 210, 390, 245)),
+        ("火漆印章2/2", 0.99, Rect(1552, 423, 1669, 450)),
+        ("暂无道具", 0.99, Rect(600, 380, 740, 410)),
+        ("优雅密探", 0.99, Rect(1040, 310, 1200, 345)),
+        ("稀有", 0.99, Rect(1040, 355, 1110, 385)),
+        ("打出对子时倍率+4", 0.99, Rect(1040, 400, 1340, 430)),
+        ("6|购买", 0.99, Rect(1340, 460, 1450, 492)),
+        ("琥珀拉格", 0.99, Rect(601, 518, 690, 545)),
+        ("提升成对等级，+15传闻+2可信度", 0.99, Rect(601, 551, 858, 571)),
+        ("31购买", 0.82, Rect(805, 686, 914, 712)),
+        ("衰变", 0.99, Rect(1140, 517, 1191, 546)),
+        ("为1张选定传闻添加混沌印记", 0.99, Rect(1142, 552, 1359, 572)),
+        ("3|购买", 0.89, Rect(1344, 686, 1454, 712)),
+    ]
+    coins, inf_cap, parsed_offers = ScarletGambitTask.parse_table_service_state(shop_hits)
+    assert coins == 14
+    assert inf_cap == (2, 5)
+    assert ScarletGambitTask._parse_wax_cap(shop_hits) == (2, 2)
+    by_name = {o.name: o for o in parsed_offers}
+    assert by_name["优雅密探"].category == "informant" and by_name["优雅密探"].cost == 6
+    assert by_name["琥珀拉格"].category == "drink" and by_name["琥珀拉格"].cost == 3
+    assert by_name["衰变"].category == "wax_seal" and by_name["衰变"].cost == 3
+    best_offer = ScarletGambitSolver.choose_shop_purchase(parsed_offers, coins)
+    assert best_offer is not None and best_offer.category == "informant" and best_offer.cost == 6
+
+    # 5b. 4-color suit HSV classifier matches Scarlet Gambit's 4 real card emblems
+    import numpy as _np
+
+    def _solid_card_frame(bgr: tuple[int, int, int]) -> _np.ndarray:
+        canvas = _np.full((1080, 1920, 3), 245, dtype=_np.uint8)
+        canvas[850:935, 545:630] = bgr
+        return canvas
+
+    rank_r = Rect(535, 812, 558, 842)
+    assert ScarletGambitTask._classify_card_suit(_solid_card_frame((60, 45, 160)), rank_r) == "H"   # Red Rose
+    assert ScarletGambitTask._classify_card_suit(_solid_card_frame((65, 175, 220)), rank_r) == "D"  # Gold Crescent
+    assert ScarletGambitTask._classify_card_suit(_solid_card_frame((130, 155, 65)), rank_r) == "C"  # Teal Feather
+    assert ScarletGambitTask._classify_card_suit(_solid_card_frame((140, 85, 50)), rank_r) == "S"   # Navy Star
+
+    # 6. End-to-end One-Dragon Dry-Run with Scarlet Gambit enabled
+    ctx = SPContext(dry_run=True)
+    ctx.profile.scarlet_gambit.enabled = True
+    ctx.profile.scarlet_gambit.claim_rewards = False
+    summary = run_one_dragon(ctx, only_tasks=["scarlet_gambit"])
+    assert summary.status == OpStatus.SUCCESS
+    assert summary.results[0].data["runs_completed"] == 1
+    assert summary.results[0].data["rewards_claimed"] == 0
+
+
+def test_harbor_gift_catalog_favorites_and_3phase_planner():
+    from sp_assistant.game.gift_planner import (
+        CHARACTER_FAVORITES_CACHE,
+        HARBOR_GIFT_CATALOG,
+        HARBOR_GIFT_ITEMS,
+        CharacterGiftPlan,
+        build_gift_execution_plan,
+        parse_modal_exchange_qty,
+        parse_ratio_preset,
+        parse_shop_coin_balance,
+        resolve_character_favorites,
+    )
+
+    assert len(HARBOR_GIFT_ITEMS) == 18
+    assert len(CHARACTER_FAVORITES_CACHE) == 14
+    assert HARBOR_GIFT_CATALOG["eternal_bouquet"].price == 10000
+    assert HARBOR_GIFT_CATALOG["science_frontier"].price == 2000
+
+    # Alias lookup works across English IDs, nicknames, and Chinese names
+    fav_ash = resolve_character_favorites("cinderella")
+    assert fav_ash is not None and fav_ash.name == "厄什栗"
+    assert "science_frontier" in fav_ash.purple
+    assert "eternal_bouquet" in fav_ash.gold
+
+    fav_fasol = resolve_character_favorites("法索医生")
+    assert fav_fasol is not None and fav_fasol.name == "法索"
+
+    assert parse_ratio_preset("G1P2") == (1, 2)
+    assert parse_ratio_preset("P3G0") == (0, 3)
+
+    # 3-phase plan: consume existing inventory first, consolidate shortfalls into one shopping list
+    plan = build_gift_execution_plan(
+        [
+            CharacterGiftPlan("cinderella", gold_count=1, purple_count=2, auto_buy_gold=True, auto_buy_purple=True),
+            CharacterGiftPlan("法索", gold_count=0, purple_count=3, auto_buy_gold=False, auto_buy_purple=True),
+        ],
+        inventory={"science_frontier": 3, "eternal_bouquet": 1},
+    )
+    assert plan.total_gifts == 6
+    # Cinderella uses 1 eternal_bouquet (inv) + 2 science_frontier (inv) -> buys 0
+    # Fasol uses remaining 1 science_frontier (inv) + buys 2 science_frontier (2 * 2000 = 4000)
+    assert plan.shopping_list == {"science_frontier": 2}
+    assert plan.estimated_cost == 4000
+
+    # OCR coin balance & modal exchange quantity parsers
+    bal = parse_shop_coin_balance(
+        [
+            ("120/240", 0.99, Rect(1200, 30, 1320, 70)),
+            ("128,450", 0.99, Rect(1450, 35, 1620, 75)),
+            ("42", 0.99, Rect(1700, 35, 1760, 75)),
+        ]
+    )
+    assert bal == 128450
+    assert parse_modal_exchange_qty([("兑换数量", 0.99, Rect(700, 540, 820, 580)), ("3", 0.99, Rect(950, 550, 980, 590))]) == 3
+
+    # Safe defaults verified on AppProfile
+    ctx = SPContext(dry_run=True)
+    ag = ctx.profile.affinity_gift
+    assert ag.gift_ratio_preset == "P3G0"
+    assert ag.auto_buy_purple is False
+    assert ag.auto_buy_gold is False
+    assert ag.min_coin_reserve == 50000

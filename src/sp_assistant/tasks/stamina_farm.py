@@ -509,18 +509,19 @@ class StaminaFarmTask(Operation):
                     vs[0] = 0
                     return False
 
-                battle_op.run_live(
-                    max_seconds=160.0,
-                    is_victory_fn=_is_victory,
-                    vision_interval_sec=0.28,
-                )
-                self.ctx.sleep(1.8)
-                opened = self._approach_and_open_reward_beacon()
-                if not opened:
-                    self.ctx.log("[体力] ⚠ 首次靠近信标未打开领奖弹窗，后退微调后重试")
-                    self.ctx.controller.key_press("s", hold_sec=0.45)
-                    self.ctx.sleep(0.3)
+                with self.ctx.controller.foreground_scope():
+                    battle_op.run_live(
+                        max_seconds=160.0,
+                        is_victory_fn=_is_victory,
+                        vision_interval_sec=0.28,
+                    )
+                    self.ctx.sleep(1.8)
                     opened = self._approach_and_open_reward_beacon()
+                    if not opened:
+                        self.ctx.log("[体力] ⚠ 首次靠近信标未打开领奖弹窗，后退微调后重试")
+                        self.ctx.controller.key_press("s", hold_sec=0.45)
+                        self.ctx.sleep(0.3)
+                        opened = self._approach_and_open_reward_beacon()
 
             if not opened and not self.ctx.dry_run:
                 self.ctx.log("[体力] ❌ 未能打开单/双倍领奖弹窗，跳过本轮领奖避免误点")

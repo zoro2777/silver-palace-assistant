@@ -296,7 +296,7 @@ if (-not (Test-Path -LiteralPath $src)) {{
             if (-not (Test-Path -LiteralPath $destPath)) {{
                 New-Item -ItemType Directory -Path $destPath -Force | Out-Null
             }}
-            & robocopy $_.FullName $destPath /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+            & robocopy $_.FullName $destPath /MIR /IS /IT /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
             $rc = $LASTEXITCODE
             Write-UpdateLog "Mirrored dir '$($_.Name)' -> exit=$rc"
             if ($rc -ge 8) {{

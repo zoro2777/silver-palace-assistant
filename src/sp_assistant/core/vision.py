@@ -144,6 +144,13 @@ class VisionEngine:
             hits.append((text, conf, global_rect))
         return hits
 
+    def ocr_text(self, frame: np.ndarray) -> list[tuple[str, float, Rect]]:
+        """Run OCR over the full frame and return [(text, confidence, global_rect), ...]."""
+        if frame is None or frame.size == 0:
+            return []
+        h, w = frame.shape[:2]
+        return self.ocr_rect(frame, Rect(0, 0, w, h))
+
     def find_text(
         self,
         frame: np.ndarray,

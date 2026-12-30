@@ -1,0 +1,22 @@
+screen_id: coffee_workshop
+screen_name: 咖啡工坊
+pc_alt: false
+area_list:
+  - area_name: 页面标题
+    pc_rect: [65, 22, 280, 95]
+    text: 咖啡工坊
+    id_mark: true
+  - area_name: 日常营业页签
+    pc_rect: [85, 88, 270, 155]
+    text: 日常营业
+    id_mark: true
+  - area_name: 峰值营业页签
+    pc_rect: [315, 88, 520, 155]
+    text: 峰值营业
+  - area_name: 开始制作按钮
+    pc_rect: [1540, 890, 1795, 975]
+    text: 开始制作
+  - area_name: 退出按钮
+    pc_rect: [1820, 38, 1872, 86]
+    goto_list:
+      - main_menu

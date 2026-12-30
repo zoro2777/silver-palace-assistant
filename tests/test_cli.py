@@ -23,4 +23,4 @@ def test_cli_probe_plan_sim_and_run_json(capsys):
     assert main(["run", "one_dragon", "--dry-run", "--json"]) == 0
     run_out = json.loads(capsys.readouterr().out)
     assert run_out["status"] == "success"
-    assert len(run_out["results"]) == 5
+    assert len(run_out["results"]) == 7

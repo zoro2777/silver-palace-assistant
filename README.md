@@ -119,6 +119,8 @@ silver-palace-assistant/
 - **[ZenlessZoneZero-OneDragon](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon)**：参考了基于 YAML 的画面路由图（`screen_info`）、节点式操作编排以及条件状态机战斗排轴思想（状态标记、优先级条件规则与响应中断）。
 - **[BetterGI（更好的原神）](https://github.com/babalae/better-genshin-impact)**：参考了开箱即用的桌面端悬浮 HUD / 全局热键交互体验，以及副本/领奖寻路中「旋转镜头定位 → 左右平移对齐正中 → 直走靠近」的对齐思路。
 - **[March7thAssistant](https://github.com/moesnow/March7thAssistant)**：参考了结构化命令行接口与模块化日常任务编排方式。
+- **[YXHXianYu/MaaSP](https://github.com/YXHXianYu/MaaSP)**（MIT 协议）：参考并适配了 18 种「银河商港 → 礼物」图鉴与 9×2 网格坐标、14 名角色实机验证喜好表，以及「先用库存 → 商港批量采购 → 批量送礼」三阶段规划与银币保留下限思路。
+- **[ArsvineZhu/MaaSilverPalace](https://github.com/ArsvineZhu/MaaSilverPalace)**：参考了「2D 后台消息 / 3D 前台托管分离」、语义级付费/抽卡安全红线、音画融合预警与小游戏规则架构设计思路（代码均为纯 Python 独立原创实现）。
 - **核心开源库**：[PySide6](https://doc.qt.io/qtforpython-6/)、[PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)、[RapidOCR](https://github.com/RapidAI/RapidOCR)、[OpenCV](https://opencv.org/)、[Pydantic](https://docs.pydantic.dev/)、[PyInstaller](https://pyinstaller.org/)。
 
 ---

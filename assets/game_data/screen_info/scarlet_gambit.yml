@@ -1,0 +1,16 @@
+screen_id: scarlet_gambit
+screen_name: 红藤秘弈
+pc_alt: false
+area_list:
+  - area_name: 页面标题
+    pc_rect: [65, 22, 280, 95]
+    text: 红藤秘弈
+    id_mark: true
+  - area_name: 开始挑战按钮
+    pc_rect: [1490, 900, 1755, 990]
+    text: 开始挑战
+    id_mark: true
+  - area_name: 退出按钮
+    pc_rect: [1820, 38, 1872, 86]
+    goto_list:
+      - main_menu

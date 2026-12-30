@@ -9,6 +9,7 @@ from pathlib import Path
 
 from sp_assistant.core.config import AppProfile, ConfigManager
 from sp_assistant.core.paths import get_assets_dir, get_runtime_root
+from sp_assistant.core.redline_guard import RedlineGuard
 from sp_assistant.core.screen import RouteStep, ScreenRegistry
 from sp_assistant.core.vision import VisionEngine
 from sp_assistant.core.win_controller import (
@@ -49,6 +50,7 @@ class SPContext:
         self.assets_dir = get_assets_dir(project_root)
         self.screen_registry = ScreenRegistry(self.assets_dir / "game_data" / "screen_info")
         self.vision = VisionEngine(templates_dir=self.assets_dir / "templates")
+        self.redline_guard = RedlineGuard(enabled=self.profile.window.enable_redline_guard)
 
         if controller is not None:
             self.controller = controller
@@ -64,7 +66,15 @@ class SPContext:
                 process_keywords=tuple(self.profile.window.process_keywords),
                 auto_scale=self.profile.window.auto_scale_resolution,
                 require_foreground=self.profile.window.require_foreground,
+                background_2d=self.profile.window.background_2d_mode,
             )
+
+    def check_redline(self, frame=None, *, ocr_hits=None) -> None:
+        """Run semantic payment/gacha/crystal redline guard on a frame or OCR hits."""
+        if not self.profile.window.enable_redline_guard:
+            return
+        self.redline_guard.enabled = True
+        self.redline_guard.guard_and_evacuate(self, frame, ocr_hits=ocr_hits)
 
     def log(self, message: str) -> None:
         ts = time.strftime("%H:%M:%S")
@@ -128,6 +138,7 @@ class SPContext:
         origin = start_screen or self.current_screen
         if not self.dry_run and start_screen is None:
             frame = self.controller.capture()
+            self.check_redline(frame)
             detected, _ = self.screen_registry.detect_screen(frame, self.vision)
             if detected:
                 origin = detected
@@ -150,7 +161,10 @@ class SPContext:
         for step in route:
             if self.should_stop():
                 break
-            if step.area.key_shortcut:
+            use_bg = bool(getattr(self.controller, "use_background_messages", False))
+            if step.area.key_shortcut and not (
+                use_bg and step.from_screen == "world" and step.to_screen == "main_menu"
+            ):
                 self.log(f"[路由] {step.from_screen} --(按键 {step.area.key_shortcut})--> {step.to_screen}")
                 self.controller.key_press(step.area.key_shortcut)
             else:
@@ -159,17 +173,35 @@ class SPContext:
             wait_s = self.SCREEN_LOAD_WAIT_SEC.get(step.to_screen, 1.4)
             self.sleep(wait_s)
             self.current_screen = step.to_screen
+            if not self.dry_run and not self.should_stop():
+                try:
+                    self.check_redline(self.controller.capture())
+                except Exception as exc:
+                    if "ERR:REDLINE_BLOCKED" in str(exc):
+                        raise
 
         # In live mode, verify arrival on target_screen (e.g., if a reward modal swallowed ESC)
         if not self.dry_run and target_screen == "main_menu" and not self.should_stop():
+            use_bg = bool(getattr(self.controller, "use_background_messages", False))
             for _ in range(2):
                 frame = self.controller.capture()
                 detected, _ = self.screen_registry.detect_screen(frame, self.vision)
                 if detected == "main_menu":
                     break
-                self.log(f"[路由] 当前仍在 {detected or '弹窗'}，补按 ESC 返回主菜单")
-                self.controller.key_press("esc")
-                self.sleep(1.2)
+                if use_bg and detected == "world":
+                    self.log("[路由] 当前仍在 world，后台点击右上角 Esc 菜单图标返回主菜单")
+                    self.click_area("world", "打开主菜单", wait_sec=1.2)
+                    chk_f = self.controller.capture()
+                    chk_scr, _ = self.screen_registry.detect_screen(chk_f, self.vision)
+                    if chk_scr == "world":
+                        self.log("[路由] 顶栏已折叠，瞬切前台按 ESC 呼出主菜单并自动归还焦点")
+                        with self.controller.foreground_scope():
+                            self.controller.key_press("esc", hold_sec=0.08)
+                            self.sleep(1.3)
+                else:
+                    self.log(f"[路由] 当前仍在 {detected or '弹窗'}，补按 ESC 返回主菜单")
+                    self.controller.key_press("esc")
+                    self.sleep(1.2)
             self.current_screen = "main_menu"
         return route
 

@@ -13,14 +13,17 @@ import psutil
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.notifier import send_notification
 from sp_assistant.core.operation import Operation, OperationResult, OpStatus
+from sp_assistant.core.redline_guard import RedlineViolationError
 from sp_assistant.game.daily_planner import (
     claim_agenda_milestone_chests,
     inspect_live_daily_activity,
 )
 from sp_assistant.tasks.affinity_gift import AffinityGiftTask
+from sp_assistant.tasks.coffee_workshop import CoffeeWorkshopTask
 from sp_assistant.tasks.daily_claims import DailyClaimsTask
 from sp_assistant.tasks.hilbert_hotel import HilbertHotelTask
 from sp_assistant.tasks.property_income import PropertyIncomeTask
+from sp_assistant.tasks.scarlet_gambit import ScarletGambitTask
 from sp_assistant.tasks.stamina_farm import StaminaFarmTask
 
 TASK_CLASSES: dict[str, type[Operation]] = {
@@ -28,6 +31,8 @@ TASK_CLASSES: dict[str, type[Operation]] = {
     StaminaFarmTask.TASK_ID: StaminaFarmTask,
     HilbertHotelTask.TASK_ID: HilbertHotelTask,
     AffinityGiftTask.TASK_ID: AffinityGiftTask,
+    CoffeeWorkshopTask.TASK_ID: CoffeeWorkshopTask,
+    ScarletGambitTask.TASK_ID: ScarletGambitTask,
     DailyClaimsTask.TASK_ID: DailyClaimsTask,
 }
 
@@ -36,6 +41,8 @@ TASK_LABELS: dict[str, str] = {
     StaminaFarmTask.TASK_ID: StaminaFarmTask.TASK_NAME,
     HilbertHotelTask.TASK_ID: HilbertHotelTask.TASK_NAME,
     AffinityGiftTask.TASK_ID: AffinityGiftTask.TASK_NAME,
+    CoffeeWorkshopTask.TASK_ID: CoffeeWorkshopTask.TASK_NAME,
+    ScarletGambitTask.TASK_ID: ScarletGambitTask.TASK_NAME,
     DailyClaimsTask.TASK_ID: DailyClaimsTask.TASK_NAME,
 }
 
@@ -180,7 +187,20 @@ def run_one_dragon(ctx: SPContext, only_tasks: list[str] | None = None) -> OneDr
                 )
             )
             continue
-        res = run_single_task(ctx, task_id)
+        try:
+            res = run_single_task(ctx, task_id)
+        except RedlineViolationError as exc:
+            res = OperationResult(
+                op_name=TASK_LABELS.get(task_id, task_id),
+                status=OpStatus.FAIL,
+                message=str(exc),
+                elapsed_sec=0.0,
+                steps_executed=0,
+            )
+            results.append(res)
+            overall = OpStatus.FAIL
+            ctx.log(f"[一条龙] 🛑 触发全局安全红线，中止后续任务：{exc}")
+            break
         results.append(res)
         ctx.log(f"[一条龙] {res.op_name} -> {res.status.value} ({res.message})")
         if res.status == OpStatus.STOPPED:

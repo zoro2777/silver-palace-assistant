@@ -13,6 +13,8 @@ import sys
 import threading
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass, field
 
@@ -143,6 +145,11 @@ class GameController(ABC):
         """Rotate 3D camera using relative mouse deltas (MOUSEEVENTF_MOVE)."""
         ...
 
+    @contextmanager
+    def foreground_scope(self, restore_previous: bool = True) -> Iterator[None]:
+        """Temporarily switch to foreground SendInput for 3D actions and restore prior focus on exit."""
+        yield
+
     def is_admin(self) -> bool:
         if sys.platform != "win32":
             return False
@@ -171,6 +178,18 @@ class MockGameController(GameController):
         self._profile = ResolutionProfile(width=width, height=height, auto_scale=auto_scale)
         self.actions: list[RecordedAction] = []
         self._frame = np.zeros((BASE_HEIGHT, BASE_WIDTH, 3), dtype=np.uint8)
+        self.fg_scope_entries: int = 0
+        self.in_foreground_scope: bool = False
+
+    @contextmanager
+    def foreground_scope(self, restore_previous: bool = True) -> Iterator[None]:
+        self.fg_scope_entries += 1
+        prev = self.in_foreground_scope
+        self.in_foreground_scope = True
+        try:
+            yield
+        finally:
+            self.in_foreground_scope = prev
 
     def set_frame(self, frame: np.ndarray) -> None:
         self._frame = frame
@@ -225,7 +244,7 @@ class MockGameController(GameController):
 
 
 class Win32GameController(GameController):
-    """Windows non-invasive BitBlt/PrintWindow capture + foreground SendInput controller."""
+    """Windows non-invasive PrintWindow/BitBlt capture + 2D background / 3D foreground input controller."""
 
     def __init__(
         self,
@@ -233,16 +252,47 @@ class Win32GameController(GameController):
         process_keywords: tuple[str, ...] = DEFAULT_PROCESS_KEYWORDS,
         auto_scale: bool = True,
         require_foreground: bool = True,
+        background_2d: bool = False,
     ) -> None:
         self.window_keywords = tuple(k.lower() for k in window_keywords)
         self.process_keywords = tuple(k.lower() for k in process_keywords)
         self.auto_scale = auto_scale
         self.require_foreground = require_foreground
+        self.background_2d = background_2d
+        self._fg_scope_depth: int = 0
         self._cached_hwnd: int = 0
         self._cached_title: str = ""
         self._cached_proc: str = ""
         self._cached_pid: int = 0
         self._capture_lock = threading.Lock()
+
+    @property
+    def use_background_messages(self) -> bool:
+        """True when 2D background messaging is enabled and not inside a 3D foreground_scope."""
+        return self.background_2d and self._fg_scope_depth == 0
+
+    @contextmanager
+    def foreground_scope(self, restore_previous: bool = True) -> Iterator[None]:
+        """Bring game to foreground for 3D camera/combat and restore prior user window afterwards."""
+        if sys.platform != "win32":
+            yield
+            return
+        user32 = ctypes.windll.user32
+        prev_fg = int(user32.GetForegroundWindow()) if self._fg_scope_depth == 0 else 0
+        self._fg_scope_depth += 1
+        try:
+            self.bring_to_foreground()
+            yield
+        finally:
+            self._fg_scope_depth = max(0, self._fg_scope_depth - 1)
+            if restore_previous and self._fg_scope_depth == 0 and self.background_2d and prev_fg:
+                try:
+                    info = self._get_cached_window_info()
+                    game_hwnd = info.hwnd if info else 0
+                    if prev_fg != game_hwnd and user32.IsWindow(prev_fg) and user32.IsWindowVisible(prev_fg):
+                        user32.SetForegroundWindow(prev_fg)
+                except Exception:
+                    pass
 
     def _get_cached_window_info(self) -> WindowInfo | None:
         """Fast <0.05ms Win32 check on cached HWND (avoids EnumWindows + psutil on every frame/key)."""
@@ -595,8 +645,108 @@ class Win32GameController(GameController):
     def _move_cursor_physical(self, screen_x: int, screen_y: int) -> None:
         ctypes.windll.user32.SetCursorPos(int(screen_x), int(screen_y))
 
+    @staticmethod
+    def _make_lparam(x: int, y: int) -> int:
+        return ((int(y) & 0xFFFF) << 16) | (int(x) & 0xFFFF)
+
+    def _bg_click(self, info: WindowInfo, cp: Point, button: str = "left", hold_sec: float = 0.085) -> None:
+        """Send non-focus-stealing Win32 mouse messages tuned for UE5 unfocused-FPS Slate ticks.
+
+        UE5 throttles background rendering to ~15-30 FPS (33-66ms/frame). Holding cursor alignment
+        for >=1-2 unfocused frames before down, during hold, and AFTER up before restoring cursor
+        ensures Slate registers Hover -> Press -> Release inside the button without cancelling clicks.
+        """
+        user32 = ctypes.windll.user32
+        hwnd = info.hwnd
+        lp = self._make_lparam(cp.x, cp.y)
+        sx, sy = info.client_left + cp.x, info.client_top + cp.y
+
+        class _PT(ctypes.Structure):
+            _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+        old_pt = _PT()
+        have_old = bool(user32.GetCursorPos(ctypes.byref(old_pt)))
+        try:
+            user32.SetCursorPos(int(sx), int(sy))
+            user32.SendMessageW(hwnd, 0x0006, 1, 0)  # WM_ACTIVATE (WA_ACTIVE)
+            user32.PostMessageW(hwnd, 0x0200, 0, lp)  # WM_MOUSEMOVE
+            time.sleep(0.065)
+            if button == "left":
+                user32.PostMessageW(hwnd, 0x0201, 0x0001, lp)  # WM_LBUTTONDOWN (MK_LBUTTON)
+                time.sleep(max(0.085, hold_sec))
+                user32.PostMessageW(hwnd, 0x0202, 0, lp)  # WM_LBUTTONUP
+            else:
+                user32.PostMessageW(hwnd, 0x0204, 0x0002, lp)  # WM_RBUTTONDOWN (MK_RBUTTON)
+                time.sleep(max(0.085, hold_sec))
+                user32.PostMessageW(hwnd, 0x0205, 0, lp)  # WM_RBUTTONUP
+            # Crucial: keep cursor aligned for ~1-2 unfocused frames so Slate processes Release inside widget
+            time.sleep(0.075)
+        finally:
+            if have_old:
+                user32.SetCursorPos(int(old_pt.x), int(old_pt.y))
+
+    def _bg_drag(self, info: WindowInfo, p1: Point, p2: Point, duration_sec: float = 0.35) -> None:
+        user32 = ctypes.windll.user32
+        hwnd = info.hwnd
+        lp1 = self._make_lparam(p1.x, p1.y)
+
+        class _PT(ctypes.Structure):
+            _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+        old_pt = _PT()
+        have_old = bool(user32.GetCursorPos(ctypes.byref(old_pt)))
+        try:
+            user32.SetCursorPos(int(info.client_left + p1.x), int(info.client_top + p1.y))
+            user32.SendMessageW(hwnd, 0x0006, 1, 0)
+            user32.SendMessageW(hwnd, 0x0200, 0, lp1)
+            time.sleep(0.02)
+            user32.SendMessageW(hwnd, 0x0201, 0x0001, lp1)
+            steps = max(4, int(duration_sec / 0.02))
+            for i in range(1, steps + 1):
+                t = i / steps
+                x = round(p1.x + (p2.x - p1.x) * t)
+                y = round(p1.y + (p2.y - p1.y) * t)
+                user32.SetCursorPos(int(info.client_left + x), int(info.client_top + y))
+                user32.SendMessageW(hwnd, 0x0200, 0x0001, self._make_lparam(x, y))
+                time.sleep(duration_sec / steps)
+            user32.SendMessageW(hwnd, 0x0202, 0, self._make_lparam(p2.x, p2.y))
+        finally:
+            if have_old:
+                user32.SetCursorPos(int(old_pt.x), int(old_pt.y))
+
+    def _bg_key_press(self, info: WindowInfo, vk: int, hold_sec: float = 0.08) -> None:
+        user32 = ctypes.windll.user32
+        hwnd = info.hwnd
+        scan = int(user32.MapVirtualKeyW(vk, 0)) & 0xFF
+        ext = 0x01000000 if vk in (0x25, 0x26, 0x27, 0x28) else 0
+        lp_down = 1 | (scan << 16) | ext
+        lp_up = 1 | (scan << 16) | ext | (1 << 30) | (1 << 31)
+        # Notify UE5 Slate that the window can accept keyboard messages without stealing OS foreground focus
+        user32.SendMessageW(hwnd, 0x0006, 1, 0)  # WM_ACTIVATE (WA_ACTIVE)
+        user32.PostMessageW(hwnd, 0x0100, vk, lp_down)  # WM_KEYDOWN
+        time.sleep(max(0.055, hold_sec))
+        user32.PostMessageW(hwnd, 0x0101, vk, lp_up)  # WM_KEYUP
+        time.sleep(0.04)
+
+    def _bg_mouse_wheel(self, info: WindowInfo, delta: int, cp: Point | None = None) -> None:
+        user32 = ctypes.windll.user32
+        hwnd = info.hwnd
+        sx = info.client_left + (cp.x if cp is not None else info.client_width // 2)
+        sy = info.client_top + (cp.y if cp is not None else info.client_height // 2)
+        wparam = (int(delta) & 0xFFFF) << 16
+        lparam = self._make_lparam(sx, sy)
+        user32.PostMessageW(hwnd, 0x020A, wparam, lparam)  # WM_MOUSEWHEEL
+
     def click(self, pt: Point, button: str = "left", hold_sec: float = 0.05) -> None:
         if sys.platform != "win32":
+            return
+        if self.use_background_messages:
+            info = self.get_window_info()
+            if info is None:
+                raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
+            profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
+            cp = profile.to_client_point(pt)
+            self._bg_click(info, cp, button=button, hold_sec=hold_sec)
             return
         info = self._ensure_foreground()
         profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
@@ -615,6 +765,13 @@ class Win32GameController(GameController):
 
     def drag(self, start: Point, end: Point, duration_sec: float = 0.35) -> None:
         if sys.platform != "win32":
+            return
+        if self.use_background_messages:
+            info = self.get_window_info()
+            if info is None:
+                raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
+            profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
+            self._bg_drag(info, profile.to_client_point(start), profile.to_client_point(end), duration_sec)
             return
         info = self._ensure_foreground()
         profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
@@ -638,12 +795,24 @@ class Win32GameController(GameController):
             return
         k = key.lower()
         if k in ("lmb", "mouse_left"):
+            if self.use_background_messages:
+                info = self.get_window_info()
+                if info is None:
+                    raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
+                self._bg_click(info, Point(info.client_width // 2, info.client_height // 2), "left", hold_sec)
+                return
             self._ensure_foreground()
             self._send_mouse_input(0x0002)
             time.sleep(max(0.02, hold_sec))
             self._send_mouse_input(0x0004)
             return
         if k in ("rmb", "mouse_right"):
+            if self.use_background_messages:
+                info = self.get_window_info()
+                if info is None:
+                    raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
+                self._bg_click(info, Point(info.client_width // 2, info.client_height // 2), "right", hold_sec)
+                return
             self._ensure_foreground()
             self._send_mouse_input(0x0008)
             time.sleep(max(0.02, hold_sec))
@@ -653,6 +822,12 @@ class Win32GameController(GameController):
         vk = KEY_VK_MAP.get(k)
         if vk is None:
             raise ValueError(f"Unsupported key: {key}")
+        if self.use_background_messages:
+            info = self.get_window_info()
+            if info is None:
+                raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
+            self._bg_key_press(info, vk, hold_sec=hold_sec)
+            return
         self._ensure_foreground()
         self._send_key_input(vk, key_up=False)
         time.sleep(max(0.03, hold_sec))
@@ -660,6 +835,14 @@ class Win32GameController(GameController):
 
     def mouse_wheel(self, delta: int, pt: Point | None = None) -> None:
         if sys.platform != "win32":
+            return
+        if self.use_background_messages:
+            info = self.get_window_info()
+            if info is None:
+                raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
+            profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
+            cp = profile.to_client_point(pt) if pt is not None else None
+            self._bg_mouse_wheel(info, delta, cp)
             return
         info = self._ensure_foreground()
         if pt is not None:

@@ -120,6 +120,8 @@ The architecture and UX design of this project were inspired by the following op
 - **[ZenlessZoneZero-OneDragon](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon)**: Inspiration for the YAML `screen_info` navigation graph, node-based task state machine, and conditional priority combat rotation model (`set_state`/`clear_state`, reactive interrupts, conditional rules).
 - **[BetterGI (`better-genshin-impact`)](https://github.com/babalae/better-genshin-impact)**: Inspiration for the desktop floating HUD / global hotkey UX and the **rotate → lateral A/D alignment → straight walk** homing pattern for domain rewards and portals.
 - **[March7thAssistant](https://github.com/moesnow/March7thAssistant)**: Inspiration for structured CLI tooling and modular daily-task orchestration.
+- **[YXHXianYu/MaaSP](https://github.com/YXHXianYu/MaaSP)** (MIT License): Adapted the verified 18-item Silver Harbor gift catalog (9×2 grid), 14-character favorite gift mapping, and 3-phase (inventory-first → batch purchase with coin reserve → batch gifting) planner.
+- **[ArsvineZhu/MaaSilverPalace](https://github.com/ArsvineZhu/MaaSilverPalace)**: Architectural inspiration for 2D background / 3D foreground separation, semantic payment/gacha redline guarding, audio-visual flash fusion, and minigame state machines (all implemented independently in pure Python).
 - **Core Open-Source Libraries**: [PySide6](https://doc.qt.io/qtforpython-6/), [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets), [RapidOCR](https://github.com/RapidAI/RapidOCR), [OpenCV](https://opencv.org/), [Pydantic](https://docs.pydantic.dev/), and [PyInstaller](https://pyinstaller.org/).
 
 ---

@@ -54,7 +54,7 @@ def test_full_one_dragon_dry_run():
     ctx = SPContext(dry_run=True)
     summary = run_one_dragon(ctx)
     assert summary.status == OpStatus.SUCCESS
-    assert len(summary.results) == 5
+    assert len(summary.results) == 7
     assert all(r.status == OpStatus.SUCCESS for r in summary.results)
 
 

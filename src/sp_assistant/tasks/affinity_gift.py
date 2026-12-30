@@ -27,6 +27,18 @@ from sp_assistant.core.operation import NodeResult, Operation, node_from, operat
 from sp_assistant.core.resolution import Point, Rect
 from sp_assistant.core.vision import lcs_ratio, mask_uid_region
 from sp_assistant.game.catalog import GameCatalog
+from sp_assistant.game.gift_planner import (
+    FORBIDDEN_HARBOR_KEYWORDS,
+    HARBOR_GIFT_CATALOG,
+    MODAL_PLUS_BTN_1080P,
+    MODAL_QTY_ROI_1080P,
+    CharacterGiftPlan,
+    build_gift_execution_plan,
+    parse_modal_exchange_qty,
+    parse_ratio_preset,
+    parse_shop_coin_balance,
+    resolve_character_favorites,
+)
 
 
 class AffinityGiftTask(Operation):
@@ -62,6 +74,7 @@ class AffinityGiftTask(Operation):
         self.strolls_completed: int = 0
         self.stroll_characters: list[str] = []
         self._stroll_quota_exhausted: bool = False
+        self._last_focused_idx: int = 0
 
     @staticmethod
     def parse_char_quota_and_selected(text: str) -> tuple[int | None, int, int]:
@@ -335,6 +348,134 @@ class AffinityGiftTask(Operation):
             self._stock_overrides[gift_id] += buy_qty
         return buy_qty
 
+    def _buy_harbor_gifts_batch(self, shopping_list: dict[str, int]) -> dict[str, int]:
+        """Batch-buy verified favorite gifts in 银河商港 → 礼物 with reserve & modal safety checks.
+
+        Adapted from YXHXianYu/MaaSP's 3-phase Harbor purchase workflow:
+        1. Navigate ESC -> 银河商港 -> 礼物 tab (OCR verified + RedlineGuard checked).
+        2. Read live silver coin balance and enforce BOTH `min_coin_reserve` and `daily_budget_cap`.
+        3. Click each gift via OCR name match with calibrated 9x2 1080p grid fallback.
+        4. Verify modal shows '礼物' tag, ZERO forbidden currency words, and displayed qty <= target.
+        """
+        purchased: dict[str, int] = {}
+        if not shopping_list:
+            return purchased
+        cfg = self.ctx.profile.affinity_gift
+        min_reserve = max(0, int(getattr(cfg, "min_coin_reserve", 50000)))
+
+        self.ctx.goto_screen("main_menu")
+        frame = mask_uid_region(self.ctx.controller.capture())
+        self.ctx.check_redline(frame)
+
+        # Click 银河商港 on ESC menu
+        menu_hits = self.ctx.vision.ocr_text(frame)
+        shop_rect = next((r for t, _, r in menu_hits if "银河商港" in t), None)
+        if shop_rect is not None:
+            self.ctx.controller.click(Point(shop_rect.center.x, max(40, shop_rect.y1 - 18)))
+        else:
+            self.ctx.goto_screen("gift_shop")
+        self.ctx.sleep(2.2)
+
+        # Confirm 银河商港 and click top '礼物' tab
+        shop_frame = mask_uid_region(self.ctx.controller.capture())
+        self.ctx.check_redline(shop_frame)
+        shop_hits = self.ctx.vision.ocr_text(shop_frame)
+        if not any("银河商港" in t or "内幕交换" in t or t.strip() == "礼物" for t, _, _ in shop_hits):
+            self.ctx.log("[送礼][商港] 未能确认进入银河商港，安全撤离")
+            self.ctx.controller.key_press("esc")
+            self.ctx.sleep(1.0)
+            return purchased
+
+        gift_tab = next((r for t, _, r in shop_hits if t.strip() == "礼物" and r.y1 <= 200), None)
+        if gift_tab is not None:
+            self.ctx.controller.click_rect(gift_tab)
+        else:
+            self.ctx.click_area("gift_shop", "礼物页签", wait_sec=0.3)
+        self.ctx.sleep(1.3)
+
+        shelf_frame = mask_uid_region(self.ctx.controller.capture())
+        shelf_hits = self.ctx.vision.ocr_text(shelf_frame)
+        balance = parse_shop_coin_balance(shelf_hits)
+        self.ctx.log(
+            f"[送礼][商港] 进入银河商港「礼物」页：银币余额={balance}，保留下限={min_reserve}，待购={shopping_list}"
+        )
+
+        for gift_key, want_qty in shopping_list.items():
+            if self.ctx.should_stop() or want_qty <= 0:
+                break
+            item = HARBOR_GIFT_CATALOG.get(gift_key)
+            if item is None:
+                continue
+
+            qty = int(want_qty)
+            remaining_budget = max(0, cfg.daily_budget_cap - self.budget_spent)
+            qty = min(qty, remaining_budget // item.price)
+            if balance is not None:
+                spendable = max(0, balance - min_reserve)
+                qty = min(qty, spendable // item.price)
+            if qty <= 0:
+                self.ctx.log(
+                    f"[送礼][商港] 跳过购买 {item.name}（预算剩余 {remaining_budget} / 银币 {balance} / 保底 {min_reserve}）"
+                )
+                continue
+
+            # Click gift card via OCR name match or calibrated 9x2 grid center
+            name_rect = next(
+                (r for t, _, r in shelf_hits if item.name[:4] in t and 360 <= r.y1 <= 840),
+                None,
+            )
+            if name_rect is not None:
+                self.ctx.controller.click(Point(name_rect.center.x, max(120, name_rect.y1 - 110)))
+            else:
+                self.ctx.controller.click(item.shop_center_1080p)
+            self.ctx.sleep(1.1)
+
+            modal_frame = mask_uid_region(self.ctx.controller.capture())
+            modal_hits = self.ctx.vision.ocr_text(modal_frame)
+            modal_texts = [t for t, _, _ in modal_hits]
+            has_gift_tag = any(t.strip() == "礼物" for t in modal_texts)
+            has_forbidden = any(k in t for t in modal_texts for k in FORBIDDEN_HARBOR_KEYWORDS)
+            confirm_rect = next((r for t, _, r in modal_hits if t.strip() == "确认" and r.y1 >= 680), None)
+            if not has_gift_tag or has_forbidden or confirm_rect is None:
+                self.ctx.log(
+                    f"[送礼][商港] 🛡 弹窗校验未通过（gift={has_gift_tag}, forbidden={has_forbidden}），取消购买 {item.name}"
+                )
+                self.ctx.controller.key_press("esc")
+                self.ctx.sleep(0.9)
+                continue
+
+            for _ in range(max(0, qty - 1)):
+                self.ctx.controller.click(MODAL_PLUS_BTN_1080P)
+                self.ctx.sleep(0.18)
+
+            qty_hits = self.ctx.vision.ocr_rect(mask_uid_region(self.ctx.controller.capture()), MODAL_QTY_ROI_1080P)
+            shown_qty = parse_modal_exchange_qty(qty_hits)
+            if shown_qty is not None and shown_qty > qty:
+                self.ctx.log(
+                    f"[送礼][商港] 🛡 弹窗数量({shown_qty})超过目标({qty})，取消购买 {item.name}"
+                )
+                self.ctx.controller.key_press("esc")
+                self.ctx.sleep(0.9)
+                continue
+
+            self.ctx.controller.click_rect(confirm_rect)
+            self.ctx.sleep(1.2)
+            # Dismiss '获得物品' popup
+            self.ctx.controller.click(Point(960, 960))
+            self.ctx.sleep(0.8)
+
+            cost = qty * item.price
+            self.budget_spent += cost
+            if balance is not None:
+                balance = max(0, balance - cost)
+            purchased[gift_key] = purchased.get(gift_key, 0) + qty
+            self.gifts_bought[gift_key] = self.gifts_bought.get(gift_key, 0) + qty
+            self.ctx.log(f"[送礼][商港] ✅ 已购入 {item.name} ×{qty}（花费 {cost} 银币）")
+
+        self.ctx.controller.key_press("esc")
+        self.ctx.sleep(1.2)
+        return purchased
+
     @operation_node("进入同谋侧写界面", is_start=True)
     def goto_acquaintances(self) -> NodeResult:
         cfg = self.ctx.profile.affinity_gift
@@ -478,35 +619,138 @@ class AffinityGiftTask(Operation):
         self.ctx.log(f"[漫步] ⚠ 「{char_name}」银城漫步等待结束超时，尝试返回继续后续流程")
         return True, False
 
-    def _enter_office_gift_panel(self) -> bool:
-        """Click 赠礼 -> 确认 -> wait office load -> scroll to 对话 + F -> click 赠送礼物."""
-        self.ctx.click_area("acquaintances", "赠礼按钮", wait_sec=0.8)
-        self.ctx.click_area("acquaintances", "返回事务所赠礼确认按钮", wait_sec=2.0)
-        if self.ctx.dry_run:
+    def _has_office_interact_prompt(self, safe_img: np.ndarray | None = None) -> bool:
+        """Check whether the office [F] 对话 / 互动 prompt is visible in front of the NPC."""
+        img = safe_img if safe_img is not None else mask_uid_region(self.ctx.controller.capture())
+        hits = self.ctx.vision.ocr_rect(img, Rect(960, 440, 1460, 680))
+        txt = " ".join(t for t, _, _ in hits)
+        return ("对话" in txt) or ("互动" in txt)
+
+    def _approach_office_around_sand_table(self, char_name: str = "") -> bool:
+        """Walk around the central office sand table when teleport lands across it from the NPC."""
+        if self._has_office_interact_prompt():
             return True
-        prompt_rect = Rect(960, 460, 1220, 660)
-        for _ in range(18):
+        self.ctx.log(
+            f"[送礼] 传送落地后未见「对话/互动」提示（可能与「{char_name or '目标角色'}」隔着事务所沙盘桌），开始自动绕桌接近..."
+        )
+        # Verified east-aisle sand-table detour (adapted from YXHXianYu/MaaSP, MIT License)
+        detour_steps: tuple[tuple[str, float], ...] = (
+            ("w", 0.50),
+            ("d", 1.05),
+            ("w", 0.95),
+            ("w", 0.90),
+            ("a", 0.85),
+            ("a", 0.85),
+            ("a", 0.85),
+            ("s", 0.50),
+        )
+        with self.ctx.controller.foreground_scope():
+            for idx, (key, dur) in enumerate(detour_steps, start=1):
+                if self.ctx.should_stop():
+                    return False
+                self.ctx.controller.key_press(key, hold_sec=dur)
+                self.ctx.sleep(0.30)
+                if self._has_office_interact_prompt():
+                    self.ctx.log(
+                        f"[送礼] ✅ 绕过事务所沙盘桌成功（第 {idx} 步 {key.upper()}），已出现「对话/互动」提示"
+                    )
+                    return True
+        self.ctx.log(f"[送礼] ⚠ 绕桌完成后仍未检测到「{char_name or '目标角色'}」的对话提示")
+        return False
+
+    def _enter_office_gift_panel(self, char_name: str = "") -> bool:
+        """Click 赠礼 -> detect quest occupation -> confirm teleport -> bypass sand table -> open 赠送礼物."""
+        self.ctx.click_area("acquaintances", "赠礼按钮", wait_sec=1.0)
+        if self.ctx.dry_run:
+            self.ctx.click_area("acquaintances", "返回事务所赠礼确认按钮", wait_sec=0.3)
+            return True
+
+        # 1. Verify teleport confirmation popup vs quest-occupation toast
+        pop_img = mask_uid_region(self.ctx.controller.capture())
+        pop_hits = self.ctx.vision.ocr_rect(pop_img, Rect(540, 345, 1380, 735))
+        confirm_rect = next((r for t, _, r in pop_hits if t.strip() == "确认"), None)
+        if confirm_rect is not None:
+            self.ctx.controller.click_rect(confirm_rect)
+            self.ctx.sleep(1.8)
+        else:
+            toast_hits = self.ctx.vision.ocr_rect(pop_img, Rect(480, 86, 1440, 240))
+            toast_text = " ".join(t for t, _, _ in toast_hits).strip()
+            if any(k in toast_text for k in ("任务占用", "已被任务", "取消任务")):
+                self.ctx.log(
+                    f"[送礼] ⚠ 「{char_name or '当前角色'}」当前被游戏任务占用（{toast_text}），安全跳过该角色"
+                )
+            else:
+                self.ctx.log(
+                    f"[送礼] ⚠ 点击「赠礼」后未弹出返回事务所确认框（提示：{toast_text or '无'}），跳过该角色"
+                )
+            return False
+
+        # 2. Wait up to ~12s for office load (either 对话/互动 prompt or stable open-world HUD)
+        world_ticks = 0
+        prompt_ready = False
+        for _ in range(20):
             if self.ctx.should_stop():
                 return False
-            hits = self.ctx.vision.ocr_rect(mask_uid_region(self.ctx.controller.capture()), prompt_rect)
-            txt = " ".join(t for t, _, _ in hits)
-            if "对话" in txt or "互动" in txt:
+            safe_img = mask_uid_region(self.ctx.controller.capture())
+            if self._has_office_interact_prompt(safe_img):
+                prompt_ready = True
                 break
-            self.ctx.sleep(0.75)
-        # Scroll down once from 互动 to 对话, then press F
-        self.ctx.controller.mouse_wheel(-120, pt=Point(1080, 560))
-        self.ctx.sleep(0.4)
-        self.ctx.controller.key_press("f", hold_sec=0.08)
-        self.ctx.sleep(2.2)
-        # Find 「赠送礼物」 button on right dialogue menu
-        safe_dlg = mask_uid_region(self.ctx.controller.capture())
-        gift_opt = self.ctx.vision.find_text(safe_dlg, Rect(1280, 420, 1740, 740), "赠送礼物", lcs_threshold=0.6)
-        if gift_opt.found and gift_opt.center:
-            self.ctx.controller.click(gift_opt.center)
-        else:
-            self.ctx.click_area("acquaintances", "对话赠送礼物选项", wait_sec=0.2)
-        self.ctx.sleep(1.8)
-        return True
+            if self._is_open_world_hud_visible(safe_img):
+                world_ticks += 1
+                if world_ticks >= 3:
+                    break
+            self.ctx.sleep(0.6)
+
+        # 3. If NPC is across the office sand table, automatically detour around it
+        if not prompt_ready:
+            prompt_ready = self._approach_office_around_sand_table(char_name)
+            if not prompt_ready:
+                self.ctx.current_screen = "world"
+                return False
+
+        # 4. Reliably open 对话 -> 赠送礼物 (recovering if [F] lands on 互动动作 instead of 对话)
+        for attempt in range(4):
+            if self.ctx.should_stop():
+                return False
+            if attempt == 0:
+                self.ctx.controller.mouse_wheel(-120, pt=Point(1080, 560))
+                self.ctx.sleep(0.35)
+            self.ctx.controller.key_press("f", hold_sec=0.08)
+            self.ctx.sleep(2.0)
+
+            safe_dlg = mask_uid_region(self.ctx.controller.capture())
+            dlg_hits = self.ctx.vision.ocr_text(safe_dlg)
+            dlg_texts = [t for t, _, _ in dlg_hits]
+
+            # Already inside 赠送礼物 panel
+            if any("赠送礼物" in t and r.y1 < 120 for t, _, r in dlg_hits):
+                return True
+
+            # Landed in dialogue menu -> click 赠送礼物
+            gift_opt = next((r for t, _, r in dlg_hits if "赠送礼物" in t and r.x1 >= 1200), None)
+            if gift_opt is not None:
+                self.ctx.controller.click_rect(gift_opt)
+                self.ctx.sleep(1.8)
+                return True
+
+            # Accidentally opened 互动动作 / 同行 -> Esc + scroll down to 对话 + retry
+            if any("互动动作" in t or "同行" in t for t in dlg_texts):
+                self.ctx.log(f"[送礼] F 焦点落在「互动」(第 {attempt + 1} 次)，ESC 后滚轮切到「对话」重试...")
+                self.ctx.controller.key_press("esc")
+                self.ctx.sleep(1.0)
+                self.ctx.controller.mouse_wheel(-120, pt=Point(1080, 560))
+                self.ctx.sleep(0.45)
+                continue
+
+            # Unexpected dialogue menu without 赠送礼物 -> click 离开 if visible
+            leave_opt = next((r for t, _, r in dlg_hits if t.strip() == "离开" and r.x1 >= 1200), None)
+            if leave_opt is not None:
+                self.ctx.controller.click_rect(leave_opt)
+                self.ctx.sleep(1.0)
+            self.ctx.controller.mouse_wheel(-120, pt=Point(1080, 560))
+            self.ctx.sleep(0.45)
+
+        return False
 
     def _exit_office_gift_panel(self) -> None:
         if self.ctx.dry_run:
@@ -581,15 +825,21 @@ class AffinityGiftTask(Operation):
         )
 
     def _focus_character_at_index(self, char_index: int) -> tuple[str, bool]:
-        """Navigate to 同谋·侧写 and deterministically step 'E' × char_index from Slot 0."""
+        """Navigate to 同谋·侧写 and advance 'E' accurately from Slot 0 or current cursor."""
+        reentered = False
         if self.ctx.current_screen != "acquaintances":
             self.ctx.goto_screen("acquaintances")
-            self.ctx.sleep(0.8)
-        if char_index > 0:
-            for _ in range(char_index):
-                self.ctx.controller.key_press("e", hold_sec=0.06)
-                self.ctx.sleep(0.38)
-            self.ctx.sleep(0.35)
+            self.ctx.sleep(0.9)
+            self._last_focused_idx = 0
+            reentered = True
+        steps = char_index if reentered else max(0, char_index - self._last_focused_idx)
+        if steps > 0:
+            step_wait = 0.55 if getattr(self.ctx.controller, "use_background_messages", False) else 0.40
+            for _ in range(steps):
+                self.ctx.controller.key_press("e", hold_sec=0.07)
+                self.ctx.sleep(step_wait)
+            self.ctx.sleep(0.40)
+        self._last_focused_idx = char_index
         safe_p = mask_uid_region(self.ctx.controller.capture())
         return self._read_profile_char_and_max(safe_p)
 
@@ -606,8 +856,8 @@ class AffinityGiftTask(Operation):
         """
         cfg = self.ctx.profile.affinity_gift
         self.ctx.log(f"[送礼] 选中第 {cur_idx + 1} 位角色「{picked_name}」，进入事务所赠礼界面")
-        if not self._enter_office_gift_panel():
-            return False, True, False
+        if not self._enter_office_gift_panel(picked_name):
+            return False, False, False
 
         safe_g = mask_uid_region(self.ctx.controller.capture())
         char_rem, char_cap, _sel, daily_rem = self._read_gift_ui_status(safe_g)
@@ -643,13 +893,35 @@ class AffinityGiftTask(Operation):
             self._exit_office_gift_panel()
             return False, False, False
 
-        # Optional auto-buy ONLY if user explicitly enabled auto_buy_when_empty AND inventory truly empty
-        if selected == 0 and not any_stock and cfg.auto_buy_when_empty:
-            fallback_gift = cfg.targets[0].gift_id if cfg.targets else "silver_pocket_watch"
+        # Optional Harbor batch auto-buy ONLY if user opted into auto_buy_purple / auto_buy_gold / auto_buy_when_empty
+        allow_buy_purple = bool(getattr(cfg, "auto_buy_purple", False) or cfg.auto_buy_when_empty)
+        allow_buy_gold = bool(getattr(cfg, "auto_buy_gold", False))
+        if selected == 0 and not any_stock and (allow_buy_purple or allow_buy_gold):
             self._exit_office_gift_panel()
-            bought = self._buy_gift_from_shop(fallback_gift, need_qty)
-            if bought > 0:
-                return False, False, True
+            g_cnt, p_cnt = parse_ratio_preset(getattr(cfg, "gift_ratio_preset", "P3G0"))
+            favs = resolve_character_favorites(picked_name)
+            if favs is not None:
+                plan = build_gift_execution_plan(
+                    [
+                        CharacterGiftPlan(
+                            character=favs.name,
+                            gold_count=g_cnt,
+                            purple_count=p_cnt,
+                            auto_buy_gold=allow_buy_gold,
+                            auto_buy_purple=allow_buy_purple,
+                        )
+                    ],
+                    inventory={},
+                    max_per_char=need_qty,
+                    max_per_day=need_qty,
+                )
+                bought_map = self._buy_harbor_gifts_batch(plan.shopping_list)
+                if sum(bought_map.values()) > 0:
+                    return False, False, True
+            else:
+                fallback_gift = cfg.targets[0].gift_id if cfg.targets else "silver_pocket_watch"
+                if self._buy_gift_from_shop(fallback_gift, need_qty) > 0:
+                    return False, False, True
             self.ctx.log("[送礼] 礼物库存为空且未能购入，结束送礼环节")
             return False, True, False
 
@@ -783,6 +1055,7 @@ class AffinityGiftTask(Operation):
         first_char_name: str | None = None
         max_inspect = 16
 
+        unknown_streak = 0
         while char_index < max_inspect:
             if self.ctx.should_stop():
                 break
@@ -799,6 +1072,18 @@ class AffinityGiftTask(Operation):
                 continue
 
             picked_name, is_maxed = self._focus_character_at_index(cur_idx)
+            if picked_name == "未知角色" or len(picked_name) <= 1:
+                unknown_streak += 1
+                self.ctx.log(f"[送礼] ⚠ 未识别到同谋角色名（'{picked_name}'），尝试重新回到同谋·侧写 ({unknown_streak}/2)")
+                self.ctx.goto_screen("main_menu")
+                self.ctx.goto_screen("acquaintances")
+                picked_name, is_maxed = self._focus_character_at_index(cur_idx)
+                if picked_name == "未知角色" or len(picked_name) <= 1:
+                    if unknown_streak >= 2:
+                        self.ctx.log("[送礼] ⚠ 连续未能进入同谋·侧写界面，安全结束好感日常")
+                        break
+                    continue
+            unknown_streak = 0
             if cur_idx == 0:
                 first_char_name = picked_name
             elif first_char_name and picked_name == first_char_name:

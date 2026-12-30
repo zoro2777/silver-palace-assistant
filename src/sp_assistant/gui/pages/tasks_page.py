@@ -144,22 +144,106 @@ class TasksPage(ScrollArea):
         self.cb_gift_buy = CheckBox("礼物库存不足时自动跳转商店购买（可选，默认关闭）")
         self.cb_gift_buy.setChecked(ctx.profile.affinity_gift.auto_buy_when_empty)
         gl.addWidget(self.cb_gift_buy)
+
+        row_ratio = QHBoxLayout()
+        row_ratio.addWidget(BodyLabel("金/紫送礼配比预设："))
+        self.gift_ratio_combo = ComboBox()
+        ratio_items = [
+            ("3紫0金 (P3G0 · 省银币推荐)", "P3G0"),
+            ("1金2紫 (G1P2)", "G1P2"),
+            ("2金1紫 (G2P1)", "G2P1"),
+            ("3金0紫 (G3P0 · 冲好感)", "G3P0"),
+            ("2紫0金 (P2G0)", "P2G0"),
+            ("1金1紫 (G1P1)", "G1P1"),
+        ]
+        saved_ratio = str(getattr(ctx.profile.affinity_gift, "gift_ratio_preset", "P3G0"))
+        for text_lbl, code in ratio_items:
+            self.gift_ratio_combo.addItem(text_lbl, userData=code)
+        for idx in range(self.gift_ratio_combo.count()):
+            if self.gift_ratio_combo.itemData(idx) == saved_ratio:
+                self.gift_ratio_combo.setCurrentIndex(idx)
+                break
+        row_ratio.addWidget(self.gift_ratio_combo)
+        self.cb_buy_purple = CheckBox("商港自动补买紫礼（2,000 银币）")
+        self.cb_buy_purple.setChecked(bool(getattr(ctx.profile.affinity_gift, "auto_buy_purple", False)))
+        self.cb_buy_gold = CheckBox("自动补买金礼（10,000 银币）")
+        self.cb_buy_gold.setChecked(bool(getattr(ctx.profile.affinity_gift, "auto_buy_gold", False)))
+        row_ratio.addSpacing(8)
+        row_ratio.addWidget(self.cb_buy_purple)
+        row_ratio.addSpacing(6)
+        row_ratio.addWidget(self.cb_buy_gold)
+        row_ratio.addStretch(1)
+        gl.addLayout(row_ratio)
+
         row_g = QHBoxLayout()
-        row_g.addWidget(BodyLabel("每日自动购礼预算上限（安全护栏）："))
+        row_g.addWidget(BodyLabel("每日自动购礼预算上限："))
         self.gift_budget = SpinBox()
         self.gift_budget.setRange(0, 500000)
         self.gift_budget.setSingleStep(5000)
         self.gift_budget.setValue(ctx.profile.affinity_gift.daily_budget_cap)
         row_g.addWidget(self.gift_budget)
+        row_g.addSpacing(12)
+        row_g.addWidget(BodyLabel("银币保底保留下限（低于此值不买）："))
+        self.gift_coin_reserve = SpinBox()
+        self.gift_coin_reserve.setRange(0, 2000000)
+        self.gift_coin_reserve.setSingleStep(10000)
+        self.gift_coin_reserve.setValue(int(getattr(ctx.profile.affinity_gift, "min_coin_reserve", 50000)))
+        row_g.addWidget(self.gift_coin_reserve)
         row_g.addStretch(1)
         gl.addLayout(row_g)
         layout.addWidget(gift_card)
 
-        # 5. Notification Webhook Card
+        # 5. Minigames Card (Coffee Workshop & Scarlet Gambit)
+        mini_card = CardWidget()
+        ml = QVBoxLayout(mini_card)
+        ml.setContentsMargins(16, 14, 16, 14)
+        ml.setSpacing(8)
+        ml.addWidget(SubtitleLabel("5. 小游戏专刷（咖啡工坊 / 红藤秘弈 · 支持 2D 后台运行）"))
+
+        row_cf = QHBoxLayout()
+        row_cf.addWidget(BodyLabel("咖啡工坊模式："))
+        self.coffee_mode_combo = ComboBox()
+        self.coffee_mode_combo.addItem("日常营业 (daily)", userData="daily")
+        self.coffee_mode_combo.addItem("峰值营业 (peak)", userData="peak")
+        for i in range(self.coffee_mode_combo.count()):
+            if self.coffee_mode_combo.itemData(i) == ctx.profile.coffee_workshop.mode:
+                self.coffee_mode_combo.setCurrentIndex(i)
+                break
+        row_cf.addWidget(self.coffee_mode_combo)
+        row_cf.addWidget(BodyLabel("运行局数："))
+        self.coffee_runs_spin = SpinBox()
+        self.coffee_runs_spin.setRange(1, 20)
+        self.coffee_runs_spin.setValue(ctx.profile.coffee_workshop.target_runs)
+        row_cf.addWidget(self.coffee_runs_spin)
+        self.cb_coffee_claim = CheckBox("结算领取奖励（消耗空闲行程，默认关闭）")
+        self.cb_coffee_claim.setChecked(ctx.profile.coffee_workshop.claim_rewards)
+        row_cf.addWidget(self.cb_coffee_claim)
+        row_cf.addStretch(1)
+        ml.addLayout(row_cf)
+
+        row_sg = QHBoxLayout()
+        row_sg.addWidget(BodyLabel("红藤秘弈难度 (1–8)："))
+        self.sg_diff_spin = SpinBox()
+        self.sg_diff_spin.setRange(1, 8)
+        self.sg_diff_spin.setValue(ctx.profile.scarlet_gambit.difficulty)
+        row_sg.addWidget(self.sg_diff_spin)
+        row_sg.addWidget(BodyLabel("运行局数："))
+        self.sg_runs_spin = SpinBox()
+        self.sg_runs_spin.setRange(1, 20)
+        self.sg_runs_spin.setValue(ctx.profile.scarlet_gambit.target_runs)
+        row_sg.addWidget(self.sg_runs_spin)
+        self.cb_sg_claim = CheckBox("结算领取奖励（默认关闭，仅跳过并退出 0 消耗）")
+        self.cb_sg_claim.setChecked(ctx.profile.scarlet_gambit.claim_rewards)
+        row_sg.addWidget(self.cb_sg_claim)
+        row_sg.addStretch(1)
+        ml.addLayout(row_sg)
+        layout.addWidget(mini_card)
+
+        # 6. Notification Webhook Card
         notif_card = CardWidget()
         nl = QVBoxLayout(notif_card)
         nl.setContentsMargins(16, 14, 16, 14)
-        nl.addWidget(SubtitleLabel("5. 完成后推送通知（可选）"))
+        nl.addWidget(SubtitleLabel("6. 完成后推送通知（可选）"))
         self.cb_notif = CheckBox("启用 Webhook 通知推送（企微/PushPlus/自定义）")
         self.cb_notif.setChecked(ctx.profile.notification.enabled)
         self.webhook_input = LineEdit()
@@ -196,7 +280,21 @@ class TasksPage(ScrollArea):
             else str(self.priority_char_combo.currentData() or "")
         )
         p.affinity_gift.auto_buy_when_empty = self.cb_gift_buy.isChecked()
+        ratio_val = self.gift_ratio_combo.currentData()
+        if ratio_val in ("P3G0", "G1P2", "G2P1", "G3P0", "P2G0", "P1G0", "G1P1"):
+            p.affinity_gift.gift_ratio_preset = ratio_val
+        p.affinity_gift.auto_buy_purple = self.cb_buy_purple.isChecked()
+        p.affinity_gift.auto_buy_gold = self.cb_buy_gold.isChecked()
+        p.affinity_gift.min_coin_reserve = self.gift_coin_reserve.value()
         p.affinity_gift.daily_budget_cap = self.gift_budget.value()
+        cf_mode = self.coffee_mode_combo.currentData()
+        if cf_mode in ("daily", "peak"):
+            p.coffee_workshop.mode = cf_mode
+        p.coffee_workshop.target_runs = self.coffee_runs_spin.value()
+        p.coffee_workshop.claim_rewards = self.cb_coffee_claim.isChecked()
+        p.scarlet_gambit.difficulty = self.sg_diff_spin.value()
+        p.scarlet_gambit.target_runs = self.sg_runs_spin.value()
+        p.scarlet_gambit.claim_rewards = self.cb_sg_claim.isChecked()
         p.notification.enabled = self.cb_notif.isChecked()
         p.notification.webhook_url = self.webhook_input.text().strip()
         self.ctx.save_profile()

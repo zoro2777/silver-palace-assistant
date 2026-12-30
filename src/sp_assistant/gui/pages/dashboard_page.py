@@ -177,6 +177,21 @@ class DashboardPage(ScrollArea):
         toggle_row2.addStretch(1)
         auto_layout.addLayout(toggle_row2)
 
+        toggle_row3 = QHBoxLayout()
+        self.cb_bg_2d = CheckBox("2D 后台模式（菜单/小游戏不抢鼠标，3D 战斗临时切前台并归还焦点）")
+        self.cb_bg_2d.setChecked(getattr(self.ctx.profile.window, "background_2d_mode", True))
+        self.cb_redline = CheckBox("全局付费/抽卡安全红线（误入自动 ESC 撤离）")
+        self.cb_redline.setChecked(getattr(self.ctx.profile.window, "enable_redline_guard", True))
+        self.cb_av_flash = CheckBox("音画融合红黄光预警（WASAPI 音频 + 视觉）")
+        self.cb_av_flash.setChecked(getattr(self.ctx.profile.window, "enable_audio_visual_flash", True))
+        toggle_row3.addWidget(self.cb_bg_2d)
+        toggle_row3.addSpacing(10)
+        toggle_row3.addWidget(self.cb_redline)
+        toggle_row3.addSpacing(10)
+        toggle_row3.addWidget(self.cb_av_flash)
+        toggle_row3.addStretch(1)
+        auto_layout.addLayout(toggle_row3)
+
         exe_row = QHBoxLayout()
         exe_row.addWidget(BodyLabel("游戏客户端路径："))
         self.exe_path_input = LineEdit()
@@ -218,6 +233,8 @@ class DashboardPage(ScrollArea):
             "stamina_farm": self.ctx.profile.stamina.enabled,
             "hilbert_hotel": self.ctx.profile.hilbert_hotel.enabled,
             "affinity_gift": self.ctx.profile.affinity_gift.enabled,
+            "coffee_workshop": self.ctx.profile.coffee_workshop.enabled,
+            "scarlet_gambit": self.ctx.profile.scarlet_gambit.enabled,
             "daily_claims": self.ctx.profile.daily_claims.enabled,
         }
 
@@ -276,6 +293,9 @@ class DashboardPage(ScrollArea):
         self.cb_overlay_hud.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
         self.cb_smart_daily.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
         self.cb_auto_update.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
+        self.cb_bg_2d.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
+        self.cb_redline.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
+        self.cb_av_flash.stateChanged.connect(lambda _s: self._save_automation_settings(silent=True))
         self.after_finish_combo.currentIndexChanged.connect(lambda _i: self._save_automation_settings(silent=True))
         self.exe_path_input.editingFinished.connect(lambda: self._save_automation_settings(silent=True))
         self.btn_browse_exe.clicked.connect(self._browse_game_exe)
@@ -376,6 +396,12 @@ class DashboardPage(ScrollArea):
         od.show_overlay_hud = self.cb_overlay_hud.isChecked()
         od.smart_daily_planner = self.cb_smart_daily.isChecked()
         od.auto_check_updates = self.cb_auto_update.isChecked()
+        self.ctx.profile.window.background_2d_mode = self.cb_bg_2d.isChecked()
+        self.ctx.profile.window.enable_redline_guard = self.cb_redline.isChecked()
+        self.ctx.profile.window.enable_audio_visual_flash = self.cb_av_flash.isChecked()
+        if hasattr(self.ctx.controller, "background_2d"):
+            self.ctx.controller.background_2d = self.cb_bg_2d.isChecked()
+        self.ctx.redline_guard.enabled = self.cb_redline.isChecked()
         after_val = self.after_finish_combo.currentData()
         if after_val in ("none", "close_game", "notify_only"):
             od.after_finish = after_val
@@ -427,6 +453,10 @@ class DashboardPage(ScrollArea):
             p.hilbert_hotel.enabled = checked
         elif task_id == "affinity_gift":
             p.affinity_gift.enabled = checked
+        elif task_id == "coffee_workshop":
+            p.coffee_workshop.enabled = checked
+        elif task_id == "scarlet_gambit":
+            p.scarlet_gambit.enabled = checked
         elif task_id == "daily_claims":
             p.daily_claims.enabled = checked
         self.ctx.save_profile()

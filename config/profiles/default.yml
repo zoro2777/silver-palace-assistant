@@ -14,6 +14,9 @@ window:
   base_height: 1080
   auto_scale_resolution: true
   require_foreground: true
+  background_2d_mode: true
+  enable_redline_guard: true
+  enable_audio_visual_flash: true
   game_exe_path: ""
 one_dragon:
   task_order:
@@ -21,6 +24,8 @@ one_dragon:
     - stamina_farm
     - hilbert_hotel
     - affinity_gift
+    - coffee_workshop
+    - scarlet_gambit
     - daily_claims
   auto_start_on_launch: false
   auto_start_delay_sec: 5
@@ -89,11 +94,15 @@ affinity_gift:
   enabled: true
   daily_character_limit: 4
   gifts_per_character: 3
+  gift_ratio_preset: P3G0
   enable_silver_city_stroll: true
   daily_stroll_limit: 2
   enable_priority_character: false
   priority_character_id: ""
   auto_buy_when_empty: false
+  auto_buy_purple: false
+  auto_buy_gold: false
+  min_coin_reserve: 50000
   daily_budget_cap: 50000
   targets:
     - character_id: cinderella
@@ -104,6 +113,21 @@ affinity_gift:
       gift_id: vintage_vinyl
       daily_count: 2
       enabled: true
+coffee_workshop:
+  enabled: false
+  mode: daily
+  target_runs: 1
+  claim_rewards: false
+  allow_schedule_refill: false
+  max_cups_per_run: 6
+scarlet_gambit:
+  enabled: false
+  difficulty: 1
+  auto_highest_difficulty: false
+  target_runs: 1
+  claim_rewards: false
+  allow_schedule_refill: false
+  max_rounds_per_run: 12
 notification:
   enabled: false
   webhook_url: ""

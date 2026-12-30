@@ -495,7 +495,7 @@ class HilbertHotelTask(Operation):
         last_lock = 0.0
         misses = 0
 
-        # Launch ZZZ-OD-style 30Hz async flash watcher so hotel combat also reacts in ~35ms
+        # Launch ZZZ-OD-style 30Hz async AV-fused flash watcher so hotel combat also reacts in ~35ms
         flash_watcher = AsyncFlashWatcher(
             self.ctx.controller,
             detector=FlashClassifierDetector(model_dir=self.ctx.assets_dir / "models" / "flash_classifier"),
@@ -503,6 +503,7 @@ class HilbertHotelTask(Operation):
             cooldown_sec=1.05,
             global_cooldown_sec=0.95,
             event_ttl_sec=0.45,
+            enable_audio=getattr(self.ctx.profile.window, "enable_audio_visual_flash", True),
         )
         flash_watcher.start()
 
@@ -524,6 +525,8 @@ class HilbertHotelTask(Operation):
                 return True
             return False
 
+        fg_scope = self.ctx.controller.foreground_scope()
+        fg_scope.__enter__()
         try:
             # Lock onto nearest enemy immediately at battle start
             _send_win32_middle_click(hold_sec=0.04)
@@ -608,9 +611,11 @@ class HilbertHotelTask(Operation):
             return "timeout"
         finally:
             flash_watcher.stop()
+            fg_scope.__exit__(None, None, None)
             self.ctx.log(
                 f"[旅馆战斗] 异步红/黄光监测结束：采样 {flash_watcher.frames_checked} 帧，"
                 f"黄光 {flash_watcher.yellow_detections} 次 / 红光 {flash_watcher.red_detections} 次"
+                f"（音画融合 {flash_watcher.av_fused_detections} 次）"
             )
 
     def _try_grapple_if_prompted(self, safe_img: np.ndarray) -> bool:

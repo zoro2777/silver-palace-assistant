@@ -26,6 +26,9 @@ class WindowSettings(BaseModel):
     base_height: int = 1080
     auto_scale_resolution: bool = True
     require_foreground: bool = True
+    background_2d_mode: bool = True
+    enable_redline_guard: bool = True
+    enable_audio_visual_flash: bool = True
     game_exe_path: str = ""
 
 
@@ -237,11 +240,15 @@ class AffinityGiftSettings(BaseModel):
     enabled: bool = True
     daily_character_limit: int = 4
     gifts_per_character: int = 3
+    gift_ratio_preset: Literal["P3G0", "G1P2", "G2P1", "G3P0", "P2G0", "P1G0", "G1P1"] = "P3G0"
     enable_silver_city_stroll: bool = True
     daily_stroll_limit: int = 2
     enable_priority_character: bool = False
     priority_character_id: str = ""
     auto_buy_when_empty: bool = False
+    auto_buy_purple: bool = False
+    auto_buy_gold: bool = False
+    min_coin_reserve: int = 50000
     daily_budget_cap: int = 50000
     targets: list[GiftTarget] = Field(
         default_factory=lambda: [
@@ -249,6 +256,25 @@ class AffinityGiftSettings(BaseModel):
             GiftTarget(character_id="cynthia_ii", gift_id="vintage_vinyl", daily_count=2),
         ]
     )
+
+
+class CoffeeWorkshopSettings(BaseModel):
+    enabled: bool = False
+    mode: Literal["daily", "peak"] = "daily"
+    target_runs: int = 1
+    claim_rewards: bool = False
+    allow_schedule_refill: bool = False
+    max_cups_per_run: int = 6
+
+
+class ScarletGambitSettings(BaseModel):
+    enabled: bool = False
+    difficulty: int = 1
+    auto_highest_difficulty: bool = False
+    target_runs: int = 1
+    claim_rewards: bool = False
+    allow_schedule_refill: bool = False
+    max_rounds_per_run: int = 12
 
 
 class NotificationSettings(BaseModel):
@@ -265,6 +291,8 @@ class OneDragonSettings(BaseModel):
             "stamina_farm",
             "hilbert_hotel",
             "affinity_gift",
+            "coffee_workshop",
+            "scarlet_gambit",
             "daily_claims",
         ]
     )
@@ -286,6 +314,8 @@ class AppProfile(BaseModel):
     hilbert_hotel: HilbertHotelSettings = Field(default_factory=HilbertHotelSettings)
     daily_claims: DailyClaimsSettings = Field(default_factory=DailyClaimsSettings)
     affinity_gift: AffinityGiftSettings = Field(default_factory=AffinityGiftSettings)
+    coffee_workshop: CoffeeWorkshopSettings = Field(default_factory=CoffeeWorkshopSettings)
+    scarlet_gambit: ScarletGambitSettings = Field(default_factory=ScarletGambitSettings)
     notification: NotificationSettings = Field(default_factory=NotificationSettings)
 
 
