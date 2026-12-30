@@ -16,6 +16,7 @@ from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     CardWidget,
+    CheckBox,
     ComboBox,
     InfoBar,
     LineEdit,
@@ -29,7 +30,6 @@ from qfluentwidgets import (
 
 from sp_assistant.combat.loader import CombatAssetRepository
 from sp_assistant.combat.schema import CharacterProfile
-from sp_assistant.core.config import CharacterBuildGoal
 from sp_assistant.core.context import SPContext
 from sp_assistant.game.catalog import GameCatalog
 
@@ -338,10 +338,33 @@ class CharacterGuidesPage(QWidget):
         hero_info.addLayout(self.detail_pills_layout)
         hero_layout.addLayout(hero_info, 1)
 
-        self.btn_add_goal = PrimaryPushButton("加入角色培养目标")
-        self.btn_add_goal.setFixedHeight(38)
-        self.btn_add_goal.clicked.connect(self._add_selected_to_growth_goals)
-        hero_layout.addWidget(self.btn_add_goal, alignment=Qt.AlignmentFlag.AlignVCenter)
+        goal_action_col = QVBoxLayout()
+        goal_action_col.setSpacing(6)
+        goal_btn_row = QHBoxLayout()
+        goal_btn_row.setSpacing(6)
+
+        self.btn_add_goal = PrimaryPushButton("追加培养")
+        self.btn_add_goal.setFixedHeight(34)
+        self.btn_add_goal.clicked.connect(lambda: self._apply_goal_action("append"))
+
+        self.btn_pin_goal = PushButton("置顶培养")
+        self.btn_pin_goal.setFixedHeight(34)
+        self.btn_pin_goal.clicked.connect(lambda: self._apply_goal_action("pin"))
+
+        self.btn_replace_goal = PushButton("替换为主培养")
+        self.btn_replace_goal.setFixedHeight(34)
+        self.btn_replace_goal.clicked.connect(lambda: self._apply_goal_action("replace"))
+
+        goal_btn_row.addWidget(self.btn_add_goal)
+        goal_btn_row.addWidget(self.btn_pin_goal)
+        goal_btn_row.addWidget(self.btn_replace_goal)
+        goal_action_col.addLayout(goal_btn_row)
+
+        self.auto_switch_growth_cb = CheckBox("加入时自动切为「培养目标」刷本模式")
+        self.auto_switch_growth_cb.setChecked(True)
+        goal_action_col.addWidget(self.auto_switch_growth_cb, alignment=Qt.AlignmentFlag.AlignRight)
+
+        hero_layout.addLayout(goal_action_col)
         detail_layout.addWidget(hero_card)
 
         # 2. Combo & Rotation Flow card
@@ -586,23 +609,36 @@ class CharacterGuidesPage(QWidget):
         self.notes_label.setText(f"社区简评：{ch.community_notes}" if ch.community_notes else "")
         self.sources_label.setText(f"攻略来源：{ch.guide_sources}" if ch.guide_sources else "")
 
-    def _add_selected_to_growth_goals(self) -> None:
+    def _apply_goal_action(self, action: str) -> None:
         cid = self.selected_character_id
         if not cid:
             return
         ch = self._char_by_id.get(cid)
         ch_name = ch.name if ch else cid
-        goals = self.ctx.profile.stamina.character_goals
-        if any(g.character_id == cid for g in goals):
-            InfoBar.warning("已在培养目标中", f"「{ch_name}」已经在体力培养目标列表中", parent=self)
-            return
-        goals.append(
-            CharacterBuildGoal(
-                character_id=cid,
-                reward_multiplier=self.ctx.profile.stamina.default_reward_multiplier,
-                priority=len(goals) + 1,
-            )
+        switch_mode = self.auto_switch_growth_cb.isChecked()
+        changed, status = self.ctx.profile.stamina.add_character_goal(
+            cid,
+            action=action,  # type: ignore[arg-type]
+            reward_multiplier=self.ctx.profile.stamina.default_reward_multiplier,
+            switch_to_growth_mode=switch_mode,
         )
+        if not changed and status == "exists":
+            InfoBar.warning(
+                "已在培养目标中",
+                f"「{ch_name}」已在培养列表中；如需优先刷取，可点击「置顶培养」或「替换为主培养」",
+                parent=self,
+            )
+            return
         self.ctx.save_profile()
         self.goal_added.emit(cid)
-        InfoBar.success("已加入培养目标", f"已将「{ch_name}」加入角色培养目标并保存配置", parent=self)
+        mode_hint = "（已切为培养目标刷本模式）" if switch_mode else ""
+        if status == "replaced":
+            InfoBar.success("已替换为主培养", f"已将培养目标替换为「{ch_name}」{mode_hint}", parent=self)
+        elif status == "pinned":
+            InfoBar.success("已置顶培养", f"已将「{ch_name}」置顶为 #1 优先培养目标{mode_hint}", parent=self)
+        else:
+            InfoBar.success("已追加培养目标", f"已将「{ch_name}」追加到培养目标队列{mode_hint}", parent=self)
+
+    def _add_selected_to_growth_goals(self) -> None:
+        """Backwards-compatible alias for appending selected character to growth goals."""
+        self._apply_goal_action("append")

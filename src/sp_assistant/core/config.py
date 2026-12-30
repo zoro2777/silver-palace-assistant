@@ -103,6 +103,110 @@ class StaminaSettings(BaseModel):
         self.custom_targets.append(target)
         return target
 
+    def _reindex_goal_priorities(self) -> None:
+        for idx, goal in enumerate(self.character_goals, start=1):
+            goal.priority = idx
+
+    def add_character_goal(
+        self,
+        character_id: str,
+        *,
+        action: Literal["append", "pin", "replace"] = "append",
+        reward_multiplier: Literal[1, 2] | None = None,
+        switch_to_growth_mode: bool = False,
+    ) -> tuple[bool, str]:
+        """Add, pin to #1, or replace character growth goals; returns (changed, status_code)."""
+        mult = reward_multiplier if reward_multiplier is not None else self.default_reward_multiplier
+        self.character_goals.sort(key=lambda g: g.priority)
+
+        if switch_to_growth_mode:
+            self.mode = "character_growth"
+
+        if action == "replace":
+            existing = next((g for g in self.character_goals if g.character_id == character_id), None)
+            if existing is not None:
+                existing.priority = 1
+                self.character_goals = [existing]
+            else:
+                self.character_goals = [
+                    CharacterBuildGoal(character_id=character_id, reward_multiplier=mult, priority=1)
+                ]
+            self._reindex_goal_priorities()
+            return True, "replaced"
+
+        existing_idx = next(
+            (i for i, g in enumerate(self.character_goals) if g.character_id == character_id),
+            None,
+        )
+        if action == "pin":
+            if existing_idx is not None:
+                goal = self.character_goals.pop(existing_idx)
+            else:
+                goal = CharacterBuildGoal(character_id=character_id, reward_multiplier=mult, priority=1)
+            self.character_goals.insert(0, goal)
+            self._reindex_goal_priorities()
+            return True, "pinned"
+
+        # Default: append
+        if existing_idx is not None:
+            return False, "exists"
+        self.character_goals.append(
+            CharacterBuildGoal(
+                character_id=character_id,
+                reward_multiplier=mult,
+                priority=len(self.character_goals) + 1,
+            )
+        )
+        self._reindex_goal_priorities()
+        return True, "appended"
+
+    def remove_character_goal(self, character_id: str) -> bool:
+        before = len(self.character_goals)
+        self.character_goals = [g for g in self.character_goals if g.character_id != character_id]
+        if len(self.character_goals) == before:
+            return False
+        self._reindex_goal_priorities()
+        return True
+
+    def move_character_goal(
+        self,
+        character_id: str,
+        direction: Literal["up", "down", "top"],
+    ) -> bool:
+        self.character_goals.sort(key=lambda g: g.priority)
+        idx = next(
+            (i for i, g in enumerate(self.character_goals) if g.character_id == character_id),
+            None,
+        )
+        if idx is None:
+            return False
+        if direction == "top":
+            if idx == 0:
+                return False
+            item = self.character_goals.pop(idx)
+            self.character_goals.insert(0, item)
+        elif direction == "up":
+            if idx <= 0:
+                return False
+            self.character_goals[idx - 1], self.character_goals[idx] = (
+                self.character_goals[idx],
+                self.character_goals[idx - 1],
+            )
+        elif direction == "down":
+            if idx >= len(self.character_goals) - 1:
+                return False
+            self.character_goals[idx + 1], self.character_goals[idx] = (
+                self.character_goals[idx],
+                self.character_goals[idx + 1],
+            )
+        self._reindex_goal_priorities()
+        return True
+
+    def clear_character_goals(self) -> int:
+        count = len(self.character_goals)
+        self.character_goals.clear()
+        return count
+
 
 class HilbertHotelSettings(BaseModel):
     enabled: bool = True

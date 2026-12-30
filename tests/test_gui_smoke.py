@@ -150,11 +150,63 @@ def test_guides_page_loads_all_characters_and_updates_detail_on_click():
         assert "天授君权" in gp.gear_sets_label.text()
         assert "镜中你我之谜" in gp.weapons_label.text()
 
-        # Clicking "加入角色培养目标" appends to stamina.character_goals and persists
+        # Clicking "追加培养" appends to stamina.character_goals and persists
         assert not any(g.character_id == "detective" for g in win.ctx.profile.stamina.character_goals)
         gp.btn_add_goal.click()
         app.processEvents()
         assert any(g.character_id == "detective" for g in win.ctx.profile.stamina.character_goals)
+    finally:
+        win.close()
+        app.processEvents()
+        _cleanup_instance(win)
+
+
+def test_growth_goal_manager_pin_replace_reorder_delete_and_mode_switch():
+    app = QApplication.instance() or QApplication([])
+    win = SilverPalaceMainWindow(instance_id="test_smoke_goal_mgr", dry_run=True)
+    try:
+        sp = win.stamina_page
+        gp = win.guides_page
+
+        # Start in custom mode to verify auto-switch back to character_growth
+        sp.set_mode("custom")
+        assert sp.selected_mode() == "custom"
+
+        # 1. Pin "tinsley" from GuidesPage -> moves to #1 & auto-switches to character_growth
+        gp.roster_buttons["tinsley"].click()
+        gp.auto_switch_growth_cb.setChecked(True)
+        gp.btn_pin_goal.click()
+        app.processEvents()
+        assert sp.selected_mode() == "character_growth"
+        goal_ids = [g.character_id for g in sorted(win.ctx.profile.stamina.character_goals, key=lambda g: g.priority)]
+        assert goal_ids[0] == "tinsley"
+        assert sp.goals_table.rowCount() == len(goal_ids)
+        assert "汀思黎" in sp.goals_table.item(0, 1).text()
+
+        # 2. Reorder down / top / remove directly on StaminaPage
+        sp._move_char_goal("tinsley", "down")
+        goal_ids_after_down = [g.character_id for g in sorted(win.ctx.profile.stamina.character_goals, key=lambda g: g.priority)]
+        assert goal_ids_after_down[1] == "tinsley"
+
+        sp._move_char_goal("tinsley", "top")
+        goal_ids_after_top = [g.character_id for g in sorted(win.ctx.profile.stamina.character_goals, key=lambda g: g.priority)]
+        assert goal_ids_after_top[0] == "tinsley"
+
+        sp._remove_char_goal("tinsley")
+        assert not any(g.character_id == "tinsley" for g in win.ctx.profile.stamina.character_goals)
+
+        # 3. Replace all goals with a single main character from GuidesPage
+        gp.roster_buttons["rex"].click()
+        gp.btn_replace_goal.click()
+        app.processEvents()
+        assert [g.character_id for g in win.ctx.profile.stamina.character_goals] == ["rex"]
+        assert sp.goals_table.rowCount() == 1
+        assert "雷可司" in sp.goals_table.item(0, 1).text()
+
+        # 4. Clear all goals cleanly
+        sp._clear_all_char_goals()
+        assert win.ctx.profile.stamina.character_goals == []
+        assert sp.goals_table.rowCount() == 0
     finally:
         win.close()
         app.processEvents()

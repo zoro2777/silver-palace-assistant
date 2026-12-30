@@ -39,7 +39,7 @@ class SilverPalaceMainWindow(FluentWindow):
         self.tasks_page = TasksPage(self.ctx, self)
         self.probe_page = ProbePage(self.ctx, self)
         self.stamina_page.plan_changed.connect(self.dashboard_page.refresh_stamina_summary)
-        self.guides_page.goal_added.connect(self.stamina_page._refresh_plan_table)
+        self.guides_page.goal_added.connect(self.stamina_page.refresh_from_profile)
         self.guides_page.goal_added.connect(self.dashboard_page.refresh_stamina_summary)
 
         self.addSubInterface(self.dashboard_page, FluentIcon.HOME, "一条龙总控")

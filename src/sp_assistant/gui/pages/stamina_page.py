@@ -31,7 +31,7 @@ from qfluentwidgets import (
 )
 
 from sp_assistant.combat.loader import CombatAssetRepository
-from sp_assistant.core.config import CharacterBuildGoal, CustomDomainTarget
+from sp_assistant.core.config import CustomDomainTarget
 from sp_assistant.core.context import SPContext
 from sp_assistant.game.catalog import DomainEntry, GameCatalog
 from sp_assistant.game.planner import build_stamina_plan
@@ -135,6 +135,31 @@ class StaminaPage(ScrollArea):
         helper_layout.addWidget(btn_apply_mult)
         layout.addWidget(helper_card)
 
+        # 2.5 Character growth goal manager card (reorder / pin / delete / clear)
+        goals_card = CardWidget()
+        goals_layout = QVBoxLayout(goals_card)
+        goals_layout.setContentsMargins(16, 14, 16, 14)
+        goals_layout.setSpacing(8)
+
+        goals_header = QHBoxLayout()
+        goals_header.addWidget(SubtitleLabel("当前角色培养目标列表（按优先级从上到下展开）"))
+        self.goals_count_label = BodyLabel("")
+        self.btn_clear_goals = PushButton("清空培养列表")
+        self.btn_clear_goals.clicked.connect(self._clear_all_char_goals)
+        goals_header.addStretch(1)
+        goals_header.addWidget(self.goals_count_label)
+        goals_header.addWidget(self.btn_clear_goals)
+        goals_layout.addLayout(goals_header)
+
+        self.goals_table = TableWidget()
+        self.goals_table.setColumnCount(5)
+        self.goals_table.setHorizontalHeaderLabels(["优先级", "培养角色", "自动拆解材料副本", "领奖倍率", "管理操作"])
+        self.goals_table.verticalHeader().hide()
+        self.goals_table.verticalHeader().setDefaultSectionSize(44)
+        self.goals_table.setMinimumHeight(140)
+        goals_layout.addWidget(self.goals_table)
+        layout.addWidget(goals_card)
+
         # 3. Full 26-item categorized 历练 checklist card
         checklist_card = CardWidget()
         checklist_layout = QVBoxLayout(checklist_card)
@@ -197,6 +222,7 @@ class StaminaPage(ScrollArea):
         self.setWidget(container)
         self._loading_ui = False
         self._update_enabled_summary()
+        self._refresh_goals_table()
         self._refresh_plan_table()
 
     def _build_category_table(
@@ -397,18 +423,118 @@ class StaminaPage(ScrollArea):
         cid = self.char_combo.currentData()
         if not cid:
             return
-        goals = self.ctx.profile.stamina.character_goals
-        if any(g.character_id == cid for g in goals):
+        changed, _status = self.ctx.profile.stamina.add_character_goal(
+            cid,
+            action="append",
+            reward_multiplier=self._current_multiplier(),
+        )
+        if not changed:
             InfoBar.warning("已存在", f"角色 {cid} 已在培养列表中", parent=self)
             return
-        goals.append(
-            CharacterBuildGoal(
-                character_id=cid,
-                reward_multiplier=self._current_multiplier(),
-                priority=len(goals) + 1,
-            )
-        )
         self._save_and_refresh()
+
+    def _move_char_goal(self, character_id: str, direction: Literal["up", "down", "top"]) -> None:
+        if self.ctx.profile.stamina.move_character_goal(character_id, direction):
+            self.ctx.save_profile()
+            self._refresh_goals_table()
+            self._refresh_plan_table()
+            self.plan_changed.emit()
+
+    def _remove_char_goal(self, character_id: str) -> None:
+        if self.ctx.profile.stamina.remove_character_goal(character_id):
+            self.ctx.save_profile()
+            self._refresh_goals_table()
+            self._refresh_plan_table()
+            self.plan_changed.emit()
+            InfoBar.info("已移除", "已从角色培养目标列表中移除该角色", parent=self)
+
+    def _clear_all_char_goals(self) -> None:
+        removed = self.ctx.profile.stamina.clear_character_goals()
+        if removed <= 0:
+            InfoBar.info("列表已为空", "当前没有已添加的角色培养目标", parent=self)
+            return
+        self.ctx.save_profile()
+        self._refresh_goals_table()
+        self._refresh_plan_table()
+        self.plan_changed.emit()
+        InfoBar.success("已清空", f"已清空 {removed} 名角色培养目标", parent=self)
+
+    def _refresh_goals_table(self) -> None:
+        goals = sorted(self.ctx.profile.stamina.character_goals, key=lambda g: g.priority)
+        self.goals_count_label.setText(f"共 {len(goals)} 名培养角色")
+        self.btn_clear_goals.setEnabled(len(goals) > 0)
+        self.goals_table.setRowCount(len(goals))
+        for row, goal in enumerate(goals):
+            ch = self.combat_repo.get_character(goal.character_id)
+            char_label = f"{ch.name} ({goal.character_id})" if ch else goal.character_id
+            domain_names: list[str] = []
+            if ch and ch.growth_domains:
+                for did in ch.growth_domains:
+                    dom = self.catalog.get_domain(did)
+                    domain_names.append(dom.name if dom else did)
+            else:
+                domain_names.append("实战锻炼")
+            self.goals_table.setItem(row, 0, self._readonly_item(f"#{row + 1}"))
+            self.goals_table.setItem(row, 1, self._readonly_item(char_label))
+            self.goals_table.setItem(row, 2, self._readonly_item(" / ".join(domain_names)))
+            self.goals_table.setItem(
+                row,
+                3,
+                self._readonly_item("双倍 (2x)" if goal.reward_multiplier == 2 else "单倍 (1x)"),
+            )
+
+            ops_holder = QWidget()
+            ops_layout = QHBoxLayout(ops_holder)
+            ops_layout.setContentsMargins(4, 2, 4, 2)
+            ops_layout.setSpacing(6)
+
+            btn_top = PushButton("置顶")
+            btn_top.setFixedHeight(30)
+            btn_top.setEnabled(row > 0)
+            btn_top.clicked.connect(lambda _c=False, cid=goal.character_id: self._move_char_goal(cid, "top"))
+
+            btn_up = PushButton("上移")
+            btn_up.setFixedHeight(30)
+            btn_up.setEnabled(row > 0)
+            btn_up.clicked.connect(lambda _c=False, cid=goal.character_id: self._move_char_goal(cid, "up"))
+
+            btn_down = PushButton("下移")
+            btn_down.setFixedHeight(30)
+            btn_down.setEnabled(row < len(goals) - 1)
+            btn_down.clicked.connect(lambda _c=False, cid=goal.character_id: self._move_char_goal(cid, "down"))
+
+            btn_del = PushButton("删除")
+            btn_del.setFixedHeight(30)
+            btn_del.clicked.connect(lambda _c=False, cid=goal.character_id: self._remove_char_goal(cid))
+
+            ops_layout.addWidget(btn_top)
+            ops_layout.addWidget(btn_up)
+            ops_layout.addWidget(btn_down)
+            ops_layout.addWidget(btn_del)
+            ops_layout.addStretch(1)
+            self.goals_table.setCellWidget(row, 4, ops_holder)
+
+        header = self.goals_table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.goals_table.setColumnWidth(0, 68)
+        self.goals_table.setColumnWidth(1, 180)
+        self.goals_table.setColumnWidth(3, 96)
+        self.goals_table.setColumnWidth(4, 260)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.goals_table.setMinimumHeight(max(120, min(260, 44 * max(1, len(goals)) + 44)))
+
+    def refresh_from_profile(self) -> None:
+        """Sync mode selector, character growth list, and resolved plan table after external updates."""
+        self._loading_ui = True
+        try:
+            self._select_mode_combo(self.ctx.profile.stamina.mode)
+            self.max_runs_spin.setValue(self.ctx.profile.stamina.max_runs_per_session)
+            self.stabilizer_cb.setChecked(bool(getattr(self.ctx.profile.stamina, "allow_stabilizer_refill", False)))
+        finally:
+            self._loading_ui = False
+        self._update_enabled_summary()
+        self._refresh_goals_table()
+        self._refresh_plan_table()
 
     def _apply_default_multiplier_to_all(self) -> None:
         mult = self._current_multiplier()
@@ -422,6 +548,7 @@ class StaminaPage(ScrollArea):
         for goal in self.ctx.profile.stamina.character_goals:
             goal.reward_multiplier = mult
         self._sync_all_custom_targets_from_ui()
+        self._refresh_goals_table()
         self._refresh_plan_table()
         InfoBar.success("已应用", f"已将全部可切换副本与培养目标倍率设为 {'双倍 (2x)' if mult == 2 else '单倍 (1x)'}", parent=self)
 
@@ -435,6 +562,7 @@ class StaminaPage(ScrollArea):
         self._sync_all_custom_targets_from_ui()
         self.ctx.save_profile()
         self._update_enabled_summary()
+        self._refresh_goals_table()
         self._refresh_plan_table()
         self.plan_changed.emit()
         InfoBar.success("已保存", "体力规划与历练勾选配置已更新并落盘", parent=self)
