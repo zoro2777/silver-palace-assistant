@@ -145,6 +145,58 @@ def _ps_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def _resolve_powershell_exe() -> str:
+    """Return the full path to Windows PowerShell 5.1 (fallback to PATH)."""
+    system_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    candidate = Path(system_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return str(candidate) if candidate.exists() else "powershell.exe"
+
+
+def _spawn_updater_script(script_path: Path, cwd: Path) -> subprocess.Popen:
+    """Spawn PowerShell hidden from a Windows GUI (--windowed) process without DETACHED_PROCESS.
+
+    IMPORTANT: On Windows, combining DETACHED_PROCESS (0x08) with CREATE_NO_WINDOW (0x08000000)
+    from a GUI-subsystem process (PyInstaller --windowed / pythonw.exe) causes powershell.exe's
+    ConsoleHost to exit immediately with code 0 before executing a single line of `-File`.
+    Using CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP with DEVNULL stdio gives PowerShell a
+    hidden console host so it runs reliably, survives parent os._exit(0), and shows no window.
+    """
+    flags = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    return subprocess.Popen(
+        [
+            _resolve_powershell_exe(),
+            "-NoProfile",
+            "-NonInteractive",
+            "-InputFormat",
+            "None",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script_path),
+        ],
+        cwd=str(cwd),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        creationflags=flags,
+    )
+
+
+def _append_python_updater_log(log_path: Path, message: str) -> None:
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        from datetime import datetime
+
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"[{ts}] [python] {message}\n")
+    except Exception:
+        pass
+
+
 def launch_self_updater_and_exit(
     staged_dir: Path,
     runtime_root: Path | None = None,
@@ -152,6 +204,7 @@ def launch_self_updater_and_exit(
     relaunch: bool = True,
     target_pid: int | None = None,
     script_dir: Path | None = None,
+    force_spawn: bool = False,
 ) -> Path:
     """Spawn detached PowerShell script (in %TEMP%, UTF-8 BOM) to mirror updated files & clean staging.
 
@@ -284,7 +337,10 @@ if ($allOk -and (Test-Path -LiteralPath $stagingDir)) {{
 # 4. Relaunch updated application
 if ($shouldRelaunch -and (Test-Path -LiteralPath $exePath)) {{
     Write-UpdateLog "Relaunching $exePath"
-    Start-Process -FilePath $exePath -WorkingDirectory $dst
+    $launched = Start-Process -FilePath $exePath -WorkingDirectory $dst -WindowStyle Normal -PassThru
+    if ($launched) {{
+        Write-UpdateLog "Relaunched pid=$($launched.Id)"
+    }}
 }}
 
 # 5. Self-delete temporary updater script in %TEMP%
@@ -295,21 +351,8 @@ try {{
     # UTF-8 with BOM is mandatory for Windows PowerShell 5.1 to decode Chinese/Unicode paths properly!
     script_path.write_text(ps_script.strip() + "\n", encoding="utf-8-sig")
 
-    if sys.platform == "win32" and is_frozen():
-        flags = 0x08000000 | 0x00000008 | 0x00000200  # CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-        subprocess.Popen(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-WindowStyle",
-                "Hidden",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(script_path),
-            ],
-            cwd=str(tmp_dir),
-            close_fds=True,
-            creationflags=flags,
-        )
+    if sys.platform == "win32" and (is_frozen() or force_spawn):
+        _append_python_updater_log(log_path, f"Spawning updater script={script_path} target_pid={pid}")
+        proc = _spawn_updater_script(script_path, cwd=tmp_dir)
+        _append_python_updater_log(log_path, f"Spawned powershell pid={proc.pid}")
     return script_path

@@ -218,3 +218,74 @@ def test_updater_semver_and_self_update_script_preserves_config(tmp_path: Path):
     )
     assert rel.version == "0.3.0"
     _ = zipfile.ZipFile  # ensure stdlib zip support verified
+
+
+def test_updater_spawns_and_executes_from_windowed_pythonw_process(tmp_path: Path):
+    """Regression test: updater spawned from a Windows GUI subsystem process (pythonw.exe) must execute."""
+    import subprocess
+    import sys
+    import time
+
+    if sys.platform != "win32":
+        return
+
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    if not pythonw.exists():
+        return
+
+    app_root = tmp_path / "白银之城_GUI子系统测试"
+    (app_root / "config" / "01").mkdir(parents=True)
+    (app_root / "config" / "01" / "profile.yml").write_text("keep: true\n", encoding="utf-8")
+    (app_root / "_internal").mkdir(parents=True)
+    (app_root / "_internal" / "core.dll").write_bytes(b"v044")
+    (app_root / "SilverPalaceAssistant.exe").write_bytes(b"old-exe")
+
+    staged = app_root / "_update_staging" / "extracted" / "SilverPalaceAssistant"
+    (staged / "_internal").mkdir(parents=True)
+    (staged / "_internal" / "core.dll").write_bytes(b"v046")
+    (staged / "SilverPalaceAssistant.exe").write_bytes(b"new-exe")
+
+    script_tmp = tmp_path / "tmp_ps"
+    repo_src = str(Path(__file__).resolve().parents[1] / "src")
+    driver = tmp_path / "gui_spawn_driver.pyw"
+    driver.write_text(
+        "\n".join(
+            [
+                "import os, sys",
+                "from pathlib import Path",
+                f"sys.path.insert(0, {repo_src!r})",
+                "from sp_assistant.core.updater import launch_self_updater_and_exit",
+                "launch_self_updater_and_exit(",
+                f"    Path({str(staged)!r}),",
+                f"    runtime_root=Path({str(app_root)!r}),",
+                "    relaunch=False,",
+                "    target_pid=os.getpid(),",
+                f"    script_dir=Path({str(script_tmp)!r}),",
+                "    force_spawn=True,",
+                ")",
+                "os._exit(0)",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    subprocess.run([str(pythonw), str(driver)], check=True, timeout=15)
+
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        if (
+            (app_root / "SilverPalaceAssistant.exe").read_bytes() == b"new-exe"
+            and not (app_root / "_update_staging").exists()
+        ):
+            break
+        time.sleep(0.25)
+
+    assert (app_root / "SilverPalaceAssistant.exe").read_bytes() == b"new-exe"
+    assert (app_root / "_internal" / "core.dll").read_bytes() == b"v046"
+    assert (app_root / "config" / "01" / "profile.yml").read_text(encoding="utf-8") == "keep: true\n"
+    assert not (app_root / "_update_staging").exists()
+    assert (app_root / "logs" / "updater.log").exists()
+    log_text = (app_root / "logs" / "updater.log").read_text(encoding="utf-8")
+    assert "Updater started:" in log_text
+    assert "Cleaned _update_staging -> True" in log_text

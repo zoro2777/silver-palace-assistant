@@ -574,15 +574,18 @@ class DashboardPage(ScrollArea):
             InfoBar.error("自动更新失败", err or "解压失败", parent=self)
             return
         import os
+        import threading
         from pathlib import Path
 
         self._append_log("[自动更新] 下载并解压完成，正在应用更新并自动重启...")
         launch_self_updater_and_exit(Path(staged_dir))
+        # Guarantee DLL handles are released promptly even if Qt event loop exits or threads linger
+        killer = threading.Timer(0.5, lambda: os._exit(0))
+        killer.daemon = True
+        killer.start()
         win = self.window()
         if win is not None:
             win.close()
         app = QApplication.instance()
         if app is not None:
             app.quit()
-        # Guarantee DLL handles are released promptly even if background Qt/hotkey threads linger
-        QTimer.singleShot(300, lambda: os._exit(0))
