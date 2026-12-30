@@ -122,9 +122,10 @@ class AffinityGiftTask(Operation):
 
     @staticmethod
     def parse_gift_slot_badge(text: str) -> tuple[int, int | None]:
-        """Parse a gift slot bottom badge: '2/3' -> (2, 3), '22' -> (0, 22), '' -> (0, None)."""
+        """Parse a gift slot bottom badge: '2/3' -> (2, 3), '2|15' -> (2, 15), '22' -> (0, 22), '' -> (0, None)."""
         cleaned = text.replace(" ", "")
-        m_pair = re.search(r"(\d+)/(\d+)", cleaned)
+        # Tolerate OCR reading '/' as '|', 'l', 'I', or '\'
+        m_pair = re.search(r"(\d+)[/|\\lI](\d+)", cleaned)
         if m_pair:
             return int(m_pair.group(1)), int(m_pair.group(2))
         m_single = re.search(r"(\d+)", cleaned)
@@ -140,11 +141,16 @@ class AffinityGiftTask(Operation):
     def _select_gifts_across_slots(self, need_qty: int) -> tuple[int, bool]:
         """Select up to `need_qty` gifts across bottom-left slots, spilling Slot 1 -> Slot 2 -> ... when depleted.
 
-        Returns `(total_selected, any_slot_has_stock)` so callers can distinguish
-        'inventory truly empty' from 'this character cannot accept more gifts today (0/3)'.
+        Checks EACH slot's stock count and keeps clicking that slot multiple times until EITHER
+        `total_selected == need_qty` OR that slot's stock is exhausted, cross-verifying with BOTH
+        the slot's `selected/stock` badge AND the right-side global `(+N)` counter so OCR noise on
+        a single slot badge never stops clicking prematurely.
         """
-        total_selected = 0
+        init_frame = mask_uid_region(self.ctx.controller.capture())
+        _r0, _c0, init_global_sel, _d0 = self._read_gift_ui_status(init_frame)
+        total_selected = max(0, init_global_sel)
         any_slot_has_stock = False
+
         for slot_idx, sx in enumerate(self.GIFT_SLOT_XS):
             if self.ctx.should_stop() or total_selected >= need_qty:
                 break
@@ -152,32 +158,76 @@ class AffinityGiftTask(Operation):
             prev_slot_sel, slot_stock = self._read_gift_slot_badge(safe, sx)
             if slot_stock is not None and slot_stock > 0:
                 any_slot_has_stock = True
-            if slot_stock is not None and slot_stock <= 0:
+            if slot_stock is not None and slot_stock <= prev_slot_sel:
                 continue
 
-            for _tap in range(need_qty - total_selected):
+            remaining_need = need_qty - total_selected
+            if slot_stock is not None:
+                avail_in_slot = max(0, slot_stock - prev_slot_sel)
+                planned_taps = min(remaining_need, avail_in_slot)
+                self.ctx.log(
+                    f"[送礼] 查看第 {slot_idx + 1} 格礼物：库存={slot_stock}（已选={prev_slot_sel}），"
+                    f"仍需 {remaining_need} 件 → 计划点击 {planned_taps} 次"
+                )
+            else:
+                planned_taps = remaining_need
+
+            slot_taps_added = 0
+            stalled_retries = 0
+            max_attempts = planned_taps + 2
+
+            for _attempt in range(max_attempts):
                 if self.ctx.should_stop() or total_selected >= need_qty:
                     break
+                if slot_stock is not None and prev_slot_sel >= slot_stock:
+                    break
+                if slot_taps_added >= planned_taps and slot_stock is not None and prev_slot_sel >= slot_stock:
+                    break
+
                 self.ctx.controller.click(Point(sx, self.GIFT_SLOT_Y))
                 self.ctx.sleep(0.32)
                 after = mask_uid_region(self.ctx.controller.capture())
                 new_slot_sel, new_slot_stock = self._read_gift_slot_badge(after, sx)
-                if new_slot_sel > prev_slot_sel:
-                    total_selected += new_slot_sel - prev_slot_sel
-                    prev_slot_sel = new_slot_sel
+                _cr, _cc, new_global_sel, _dr = self._read_gift_ui_status(after)
+
+                if new_slot_stock is not None and new_slot_stock > 0:
+                    if slot_stock is None or new_slot_sel > 0:
+                        slot_stock = new_slot_stock
                     any_slot_has_stock = True
-                    cap = new_slot_stock if new_slot_stock is not None else slot_stock
-                    if cap is not None and prev_slot_sel >= cap:
+
+                delta_slot = max(0, new_slot_sel - prev_slot_sel)
+                delta_global = max(0, new_global_sel - total_selected)
+                delta = max(delta_slot, delta_global)
+
+                if delta > 0:
+                    stalled_retries = 0
+                    total_selected = max(new_global_sel, total_selected + delta_slot)
+                    prev_slot_sel = max(new_slot_sel, prev_slot_sel + delta)
+                    slot_taps_added += delta
+                    any_slot_has_stock = True
+
+                    if slot_stock is not None and prev_slot_sel >= slot_stock:
                         if total_selected < need_qty:
                             self.ctx.log(
-                                f"[送礼] 第 {slot_idx + 1} 格礼物已达库存上限 ({prev_slot_sel}/{cap})，"
+                                f"[送礼] 第 {slot_idx + 1} 格礼物已达库存上限 ({prev_slot_sel}/{slot_stock})，"
                                 f"当前已选 {total_selected}/{need_qty}，顺延选择下一格礼物"
                             )
                         break
+                    # Otherwise keep clicking this same slot until total_selected == need_qty or stock exhausted!
                 else:
-                    self.ctx.log(
-                        f"[送礼] 第 {slot_idx + 1} 格礼物无法继续累加（当前已选 {total_selected}/{need_qty}），顺延下一格"
-                    )
+                    # If slot clearly still has stock (e.g. first click only focused the card), retry once!
+                    if (
+                        stalled_retries < 1
+                        and slot_stock is not None
+                        and prev_slot_sel < slot_stock
+                        and total_selected < need_qty
+                    ):
+                        stalled_retries += 1
+                        continue
+                    if total_selected < need_qty:
+                        self.ctx.log(
+                            f"[送礼] 第 {slot_idx + 1} 格礼物无法继续累加（当前已选 {total_selected}/{need_qty}），顺延下一格"
+                        )
                     break
         return total_selected, any_slot_has_stock
 

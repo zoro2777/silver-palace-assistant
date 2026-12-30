@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Mapping
 from ctypes import wintypes
 from dataclasses import dataclass, field
 
+from sp_assistant.combat.flash_detector import AsyncFlashWatcher, FlashClassifierDetector
 from sp_assistant.combat.loader import CombatAssetRepository
 from sp_assistant.combat.schema import (
     CharacterProfile,
@@ -161,6 +162,45 @@ class AutoBattleOperator:
                 key=lambda item: (-item[1].priority, item[0]),
             )
         ]
+        self._flash_watcher: AsyncFlashWatcher | None = None
+        self._in_reactive_handler: bool = False
+
+    def _sleep_interruptible(self, seconds: float) -> bool:
+        """Sleep in 25ms slices; returns True early if async watcher caught a yellow/red flash."""
+        if seconds <= 0:
+            return False
+        if self._flash_watcher is None or self._in_reactive_handler:
+            self.ctx.sleep(seconds)
+            return False
+        end_t = time.monotonic() + seconds
+        while True:
+            if self.ctx.should_stop():
+                return True
+            if self._flash_watcher.has_pending_flash():
+                return True
+            rem = end_t - time.monotonic()
+            if rem <= 0:
+                return False
+            self.ctx.sleep(min(0.025, rem))
+
+    def _try_async_flash_interrupt(
+        self,
+        sim_time: float,
+        events: list[CombatStepEvent],
+        reactive_triggers: dict[str, int],
+        emit_to_controller: bool,
+    ) -> tuple[bool, float]:
+        """ZZZ-OD style highest-priority preemptive check: consume async flash & fire immediately."""
+        if self._flash_watcher is None or self._in_reactive_handler:
+            return False, 0.0
+        cue = self._flash_watcher.consume_flash()
+        if cue is None:
+            return False, 0.0
+        self.state.inject_cues((cue,), now=sim_time, ttl_sec=0.45)
+        active = self.state.active_cues(sim_time)
+        return self._try_reactive_rules(
+            sim_time, active, events, reactive_triggers, emit_to_controller
+        )
 
     @property
     def active_slot(self) -> int:
@@ -423,6 +463,13 @@ class AutoBattleOperator:
 
         hold = action.hold_sec if action.hold_sec is not None else spec.hold_sec
         for i in range(max(1, action.repeat)):
+            if (
+                emit_to_controller
+                and self._flash_watcher is not None
+                and not self._in_reactive_handler
+                and self._flash_watcher.has_pending_flash()
+            ):
+                break
             if emit_to_controller:
                 self.ctx.controller.key_press(spec.key, hold_sec=hold)
             self.state.on_action_executed(
@@ -441,12 +488,16 @@ class AutoBattleOperator:
             elapsed += hold
             if i + 1 < action.repeat:
                 if emit_to_controller and action.interval_sec > 0:
-                    self.ctx.sleep(action.interval_sec)
-                elapsed += action.interval_sec
+                    interrupted = self._sleep_interruptible(action.interval_sec)
+                    elapsed += action.interval_sec
+                    if interrupted:
+                        break
+                else:
+                    elapsed += action.interval_sec
 
         if action.wait_after_sec > 0:
             if emit_to_controller:
-                self.ctx.sleep(action.wait_after_sec)
+                self._sleep_interruptible(action.wait_after_sec)
             elapsed += action.wait_after_sec
 
         self.state.advance_time(elapsed)
@@ -471,12 +522,17 @@ class AutoBattleOperator:
             if provided:
                 self.state.inject_cues(provided, now=sim_time, ttl_sec=0.35)
 
+        if self._flash_watcher is not None:
+            async_cue = self._flash_watcher.consume_flash()
+            if async_cue is not None:
+                self.state.inject_cues((async_cue,), now=sim_time, ttl_sec=0.45)
+
         if (
             emit_to_controller
             and not self.ctx.dry_run
             and self.state.should_poll_vision(sim_time, vision_interval_sec)
         ):
-            frame = self.ctx.controller.capture()
+            frame = self.ctx.controller.capture_fast()
             self.state.detect_visual_cues(
                 frame,
                 self.ctx.vision,
@@ -512,15 +568,22 @@ class AutoBattleOperator:
             self.state.mark_rule_triggered(rule_key, sim_time, rule.cooldown_sec)
             self.state.consume_cue(rule.trigger)
             reactive_triggers[rule.name] = reactive_triggers.get(rule.name, 0) + 1
+            if emit_to_controller and rule.trigger in ("parry_flash", "red_flash"):
+                flash_label = "黄光 → 右键谐振反击" if rule.trigger == "parry_flash" else "红光 → Shift 闪避 + 闪避反击"
+                self.ctx.log(f"[战斗] ⚡ 触发{flash_label}（{rule.name}）")
             extra_elapsed = 0.0
-            for act in rule.actions:
-                extra_elapsed += self._execute_action(
-                    act,
-                    sim_time + extra_elapsed,
-                    events,
-                    emit_to_controller=emit_to_controller,
-                    rule_name=f"reactive:{rule.name}",
-                )
+            self._in_reactive_handler = True
+            try:
+                for act in rule.actions:
+                    extra_elapsed += self._execute_action(
+                        act,
+                        sim_time + extra_elapsed,
+                        events,
+                        emit_to_controller=emit_to_controller,
+                        rule_name=f"reactive:{rule.name}",
+                    )
+            finally:
+                self._in_reactive_handler = False
             return True, extra_elapsed
 
         return False, 0.0
@@ -532,6 +595,7 @@ class AutoBattleOperator:
         active_cues: set[str],
         events: list[CombatStepEvent],
         rules_triggered: dict[str, int],
+        reactive_triggers: dict[str, int],
         emit_to_controller: bool,
     ) -> tuple[bool, float]:
         if not self._sorted_conditional_rules:
@@ -550,6 +614,13 @@ class AutoBattleOperator:
             for act in rule.actions:
                 if self.ctx.should_stop() or (sim_time + extra_elapsed) >= max_seconds:
                     break
+                # Preempt multi-action conditional combo immediately if async watcher caught a flash!
+                flash_fired, dt_f = self._try_async_flash_interrupt(
+                    sim_time + extra_elapsed, events, reactive_triggers, emit_to_controller
+                )
+                if flash_fired:
+                    extra_elapsed += dt_f
+                    break
                 extra_elapsed += self._execute_action(
                     act,
                     sim_time + extra_elapsed,
@@ -557,6 +628,12 @@ class AutoBattleOperator:
                     emit_to_controller=emit_to_controller,
                     rule_name=rule.name,
                 )
+                flash_fired2, dt_f2 = self._try_async_flash_interrupt(
+                    sim_time + extra_elapsed, events, reactive_triggers, emit_to_controller
+                )
+                if flash_fired2:
+                    extra_elapsed += dt_f2
+                    break
             return True, extra_elapsed
 
         return False, 0.0
@@ -666,135 +743,159 @@ class AutoBattleOperator:
                 return max(cur_sim, time.monotonic() - start_wall)
             return cur_sim
 
-        # --- Phase 1: Opener ---
-        for act in self.team.opener:
-            if emit_to_controller:
-                self.ctx.wait_if_paused()
-            if self.ctx.should_stop():
-                end_reason = "stopped"
-                break
-            sim_time = _sync_time(sim_time)
-            if sim_time >= max_seconds:
-                break
-            if is_victory_fn is not None and is_victory_fn():
-                end_reason = "victory"
-                break
-
-            cues = self._poll_cues(
-                sim_time,
-                emit_to_controller,
-                poll_interval,
-                battle_end_interval_sec,
-                pending_mock_cues,
-                cue_provider,
-                check_battle_end=(is_victory_fn is None),
+        # Launch ZZZ-OD-style 30Hz async flash watcher during live combat
+        if emit_to_controller and not self.ctx.dry_run:
+            model_dir = self.ctx.assets_dir / "models" / "flash_classifier"
+            detector = FlashClassifierDetector(model_dir=model_dir)
+            self._flash_watcher = AsyncFlashWatcher(
+                self.ctx.controller,
+                detector=detector,
+                check_interval_sec=0.035,
+                cooldown_sec=1.05,
+                global_cooldown_sec=0.95,
+                event_ttl_sec=0.45,
             )
-            if "battle_victory" in cues:
-                end_reason = "victory"
-                break
-            if "battle_defeat" in cues:
-                end_reason = "defeat"
-                break
+            self._flash_watcher.start()
 
-            fired, dt_r = self._try_reactive_rules(
-                sim_time, cues, events, reactive_triggers, emit_to_controller
-            )
-            if fired:
-                sim_time += dt_r
+        try:
+            # --- Phase 1: Opener ---
+            for act in self.team.opener:
+                if emit_to_controller:
+                    self.ctx.wait_if_paused()
+                if self.ctx.should_stop():
+                    end_reason = "stopped"
+                    break
+                sim_time = _sync_time(sim_time)
+                if sim_time >= max_seconds:
+                    break
+                if is_victory_fn is not None and is_victory_fn():
+                    end_reason = "victory"
+                    break
 
-            sim_time += self._execute_action(
-                act, sim_time, events, emit_to_controller, rule_name="opener"
-            )
+                cues = self._poll_cues(
+                    sim_time,
+                    emit_to_controller,
+                    poll_interval,
+                    battle_end_interval_sec,
+                    pending_mock_cues,
+                    cue_provider,
+                    check_battle_end=(is_victory_fn is None),
+                )
+                if "battle_victory" in cues:
+                    end_reason = "victory"
+                    break
+                if "battle_defeat" in cues:
+                    end_reason = "defeat"
+                    break
 
-        # --- Phase 2: Real-time priority loop (Reactive -> Conditional -> Fallback Loop) ---
-        loop_idx = 0
-        guard_iterations = 0
-        while end_reason == "timeout" and sim_time < max_seconds:
-            if emit_to_controller:
-                self.ctx.wait_if_paused()
-            if self.ctx.should_stop():
-                end_reason = "stopped"
-                break
-            sim_time = _sync_time(sim_time)
-            if sim_time >= max_seconds:
-                break
-            if is_victory_fn is not None and is_victory_fn():
-                end_reason = "victory"
-                break
+                fired, dt_r = self._try_reactive_rules(
+                    sim_time, cues, events, reactive_triggers, emit_to_controller
+                )
+                if fired:
+                    sim_time += dt_r
 
-            guard_iterations += 1
-            if not emit_to_controller and guard_iterations > 5000:
-                break
+                sim_time += self._execute_action(
+                    act, sim_time, events, emit_to_controller, rule_name="opener"
+                )
 
-            iter_start = sim_time
-            cues = self._poll_cues(
-                sim_time,
-                emit_to_controller,
-                poll_interval,
-                battle_end_interval_sec,
-                pending_mock_cues,
-                cue_provider,
-                check_battle_end=(is_victory_fn is None),
-            )
-            if "battle_victory" in cues:
-                end_reason = "victory"
-                break
-            if "battle_defeat" in cues:
-                end_reason = "defeat"
-                break
+            # --- Phase 2: Real-time priority loop (Reactive -> Conditional -> Fallback Loop) ---
+            loop_idx = 0
+            guard_iterations = 0
+            while end_reason == "timeout" and sim_time < max_seconds:
+                if emit_to_controller:
+                    self.ctx.wait_if_paused()
+                if self.ctx.should_stop():
+                    end_reason = "stopped"
+                    break
+                sim_time = _sync_time(sim_time)
+                if sim_time >= max_seconds:
+                    break
+                if is_victory_fn is not None and is_victory_fn():
+                    end_reason = "victory"
+                    break
 
-            # 1. Highest priority: reactive interrupts
-            fired_reactive, dt_r = self._try_reactive_rules(
-                sim_time, cues, events, reactive_triggers, emit_to_controller
-            )
-            if fired_reactive:
-                sim_time += dt_r
-                continue
+                guard_iterations += 1
+                if not emit_to_controller and guard_iterations > 5000:
+                    break
 
-            # 2. Periodic lock-on & gentle camera recenter in live combat
-            dt_maint = self._run_periodic_maintenance(
-                sim_time, cues, events, emit_to_controller
-            )
-            if dt_maint > 0:
-                sim_time += dt_maint
+                iter_start = sim_time
+                cues = self._poll_cues(
+                    sim_time,
+                    emit_to_controller,
+                    poll_interval,
+                    battle_end_interval_sec,
+                    pending_mock_cues,
+                    cue_provider,
+                    check_battle_end=(is_victory_fn is None),
+                )
+                if "battle_victory" in cues:
+                    end_reason = "victory"
+                    break
+                if "battle_defeat" in cues:
+                    end_reason = "defeat"
+                    break
 
-            # 3. Second priority: state-machine conditional rules
-            fired_cond, dt_c = self._try_conditional_rules(
-                sim_time,
-                max_seconds,
-                cues,
-                events,
-                rules_triggered,
-                emit_to_controller,
-            )
-            if fired_cond:
-                sim_time += dt_c
-                if not self.team.loop:
-                    loops += 1
+                # 1. Highest priority: reactive interrupts
+                fired_reactive, dt_r = self._try_reactive_rules(
+                    sim_time, cues, events, reactive_triggers, emit_to_controller
+                )
+                if fired_reactive:
+                    sim_time += dt_r
+                    continue
+
+                # 2. Periodic lock-on & gentle camera recenter in live combat
+                dt_maint = self._run_periodic_maintenance(
+                    sim_time, cues, events, emit_to_controller
+                )
+                if dt_maint > 0:
+                    sim_time += dt_maint
+
+                # 3. Second priority: state-machine conditional rules
+                fired_cond, dt_c = self._try_conditional_rules(
+                    sim_time,
+                    max_seconds,
+                    cues,
+                    events,
+                    rules_triggered,
+                    reactive_triggers,
+                    emit_to_controller,
+                )
+                if fired_cond:
+                    sim_time += dt_c
+                    if not self.team.loop:
+                        loops += 1
+                    if sim_time == iter_start:
+                        sim_time += max(0.02, self.team.tick_interval_sec)
+                    continue
+
+                # 4. Fallback: step through the base rotation loop one action at a time
+                #    so reactive interrupts and conditional rules can pre-empt promptly.
+                if self.team.loop:
+                    act = self.team.loop[loop_idx]
+                    sim_time += self._execute_action(
+                        act, sim_time, events, emit_to_controller, rule_name="loop"
+                    )
+                    loop_idx += 1
+                    if loop_idx >= len(self.team.loop):
+                        loop_idx = 0
+                        loops += 1
+                else:
+                    step_wait = max(0.05, self.team.tick_interval_sec)
+                    if emit_to_controller:
+                        self._sleep_interruptible(step_wait)
+                    sim_time += step_wait
+                    self.state.advance_time(step_wait)
+
                 if sim_time == iter_start:
                     sim_time += max(0.02, self.team.tick_interval_sec)
-                continue
-
-            # 4. Fallback: step through the base rotation loop one action at a time
-            #    so reactive interrupts and conditional rules can pre-empt promptly.
-            if self.team.loop:
-                act = self.team.loop[loop_idx]
-                sim_time += self._execute_action(
-                    act, sim_time, events, emit_to_controller, rule_name="loop"
+        finally:
+            if self._flash_watcher is not None:
+                self._flash_watcher.stop()
+                self.ctx.log(
+                    f"[自动战斗] 异步红/黄光监测结束：共采样 {self._flash_watcher.frames_checked} 帧，"
+                    f"识别黄光 {self._flash_watcher.yellow_detections} 次 / 红光 {self._flash_watcher.red_detections} 次"
                 )
-                loop_idx += 1
-                if loop_idx >= len(self.team.loop):
-                    loop_idx = 0
-                    loops += 1
-            else:
-                step_wait = max(0.05, self.team.tick_interval_sec)
-                if emit_to_controller:
-                    self.ctx.sleep(step_wait)
-                sim_time += step_wait
-                self.state.advance_time(step_wait)
-
-            if sim_time == iter_start:
-                sim_time += max(0.02, self.team.tick_interval_sec)
+                self._flash_watcher = None
 
         input_count = sum(1 for ev in events if ev.op not in ("set_state", "clear_state"))
         return CombatRunSummary(

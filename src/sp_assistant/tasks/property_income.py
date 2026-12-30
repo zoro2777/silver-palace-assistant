@@ -6,7 +6,7 @@ import re
 
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.operation import NodeResult, Operation, node_from, operation_node
-from sp_assistant.core.resolution import Rect
+from sp_assistant.core.resolution import Point, Rect
 from sp_assistant.core.vision import mask_uid_region
 
 
@@ -14,9 +14,55 @@ class PropertyIncomeTask(Operation):
     TASK_ID = "property_income"
     TASK_NAME = "房产收租与派驻"
 
+    ASSIST_CLAIM_KEYWORDS = ("一键领取", "全部领取", "领取全部", "领取奖励")
+    ASSIST_DISPATCH_KEYWORDS = ("一键协助", "再次协助", "一键派遣")
+
     def __init__(self, ctx: SPContext) -> None:
         super().__init__(ctx, op_name=self.TASK_NAME)
         self._claim_summary: str = ""
+        self._assist_summary: str = ""
+
+    @staticmethod
+    def is_assist_quota_full(status_text: str) -> bool:
+        """Return True if 协助总览 top-right status indicates all assist slots are full (e.g. 已达到协助上限：3/3)."""
+        cleaned = status_text.replace(" ", "")
+        if "已达到协助上限" in cleaned or "协助上限" in cleaned:
+            m = re.search(r"(\d+)/(\d+)", cleaned)
+            if m:
+                return int(m.group(1)) >= int(m.group(2)) and int(m.group(2)) > 0
+            return True
+        return False
+
+    def _is_on_assist_overview(self, safe_frame) -> bool:
+        title_area = self.ctx.screen_registry.get_area("property", "协助总览标题")
+        return self.ctx.vision.find_text(safe_frame, title_area.rect, "协助总览", lcs_threshold=0.6).found
+
+    def _find_button_in_bottom_bar(self, safe_frame, keywords: tuple[str, ...]) -> tuple[str, Point] | None:
+        """Dynamically locate a bottom-bar button by OCR text (NEVER clicks '召回')."""
+        bar_area = self.ctx.screen_registry.get_area("property", "协助底部操作栏")
+        hits = self.ctx.vision.ocr_rect(safe_frame, bar_area.rect)
+        for kw in keywords:
+            for txt, _conf, rect in hits:
+                t = txt.replace(" ", "")
+                if "召回" in t:
+                    continue
+                if kw in t:
+                    return kw, rect.center
+        # Fallback fuzzy LCS match inside the bottom bar
+        for kw in keywords:
+            res = self.ctx.vision.find_text(safe_frame, bar_area.rect, kw, lcs_threshold=0.6)
+            if res.found and res.center is not None and "召回" not in res.matched_text:
+                return kw, res.center
+        return None
+
+    def _dismiss_reward_toast_if_present(self) -> bool:
+        """Dismiss '点击空白处关闭' / reward modal without touching action buttons."""
+        frame = mask_uid_region(self.ctx.controller.capture())
+        if self.ctx.vision.find_text(frame, Rect(700, 820, 1220, 1020), "点击空白处关闭", lcs_threshold=0.55).found:
+            self.ctx.controller.click(Point(960, 880))
+            self.ctx.sleep(0.7)
+            return True
+        return False
 
     def _wait_for_property_loaded(self) -> bool:
         if self.ctx.dry_run:
@@ -27,6 +73,10 @@ class PropertyIncomeTask(Operation):
                 return False
             frame = mask_uid_region(self.ctx.controller.capture())
             if self.ctx.vision.find_text(frame, title_area.rect, "城市地产", lcs_threshold=0.7).found:
+                # If game was already left on 协助总览 sub-screen, press Esc once to return to 城市地产 main view
+                if self._is_on_assist_overview(frame):
+                    self.ctx.controller.key_press("esc")
+                    self.ctx.sleep(0.9)
                 return True
             self.ctx.sleep(0.6)
         return False
@@ -95,31 +145,114 @@ class PropertyIncomeTask(Operation):
         return NodeResult.ok(claimed_income=cfg.claim_income, verified=claimed_verified)
 
     @node_from("一键领取地产租金与古董币收益")
-    @operation_node("检查并领取协助完成奖励")
+    @operation_node("检查并领取协助奖励 + 一键协助")
     def reassign_assistants(self) -> NodeResult:
         cfg = self.ctx.profile.property_income
-        if cfg.reassign_assistants:
-            has_assist = True
-            if not self.ctx.dry_run:
-                hint = self.ctx.screen_registry.get_area("property", "协助完成提示文字")
-                res = self.ctx.vision.find_text(
-                    mask_uid_region(self.ctx.controller.capture()),
-                    hint.rect,
-                    hint.text,
-                    lcs_threshold=0.5,
-                )
-                has_assist = res.found
-            if has_assist:
-                self.ctx.log("[城市地产] 检测到协助完成提醒，点击右上角领取协助奖励")
-                self.ctx.click_area("property", "协助完成领奖入口", wait_sec=1.2)
-                self.ctx.click_area("property", "空白处确认关闭弹窗", wait_sec=0.5)
-            else:
-                self.ctx.log("[城市地产] 当前无待领取的协助完成提醒")
-        return NodeResult.ok(reassigned=cfg.reassign_assistants)
+        if not cfg.reassign_assistants:
+            return NodeResult.ok(reassigned=False)
 
-    @node_from("检查并领取协助完成奖励")
+        if self.ctx.dry_run:
+            self.ctx.click_area("property", "协助完成领奖入口", wait_sec=0.4)
+            self.ctx.click_area("property", "空白处确认关闭弹窗", wait_sec=0.2)
+            self.ctx.click_area("property", "协助底部操作栏", wait_sec=0.3)
+            self._assist_summary = "演练模式已完成协助领奖与一键协助"
+            return NodeResult.ok(reassigned=True, one_click_assist=True)
+
+        hint = self.ctx.screen_registry.get_area("property", "协助完成提示文字")
+        frame0 = mask_uid_region(self.ctx.controller.capture())
+        has_assist_hint = self.ctx.vision.find_text(frame0, hint.rect, hint.text, lcs_threshold=0.5).found
+
+        # Always open 协助总览 via top-right assist entry so we both claim completed assists AND click 一键协助
+        if not self._is_on_assist_overview(frame0):
+            self.ctx.log(
+                "[城市地产] 检测到协助完成提醒，打开协助总览领取奖励并执行一键协助"
+                if has_assist_hint
+                else "[城市地产] 打开协助总览检查协助领奖与一键协助状态"
+            )
+            self.ctx.click_area("property", "协助完成领奖入口", wait_sec=1.3)
+            self._dismiss_reward_toast_if_present()
+
+        frame = mask_uid_region(self.ctx.controller.capture())
+        if not self._is_on_assist_overview(frame):
+            # If clicking the badge first popped a direct claim overlay, dismiss once and re-open 协助总览
+            self.ctx.click_area("property", "空白处确认关闭弹窗", wait_sec=0.6)
+            frame = mask_uid_region(self.ctx.controller.capture())
+            if not self._is_on_assist_overview(frame):
+                self.ctx.click_area("property", "协助完成领奖入口", wait_sec=1.2)
+                self._dismiss_reward_toast_if_present()
+                frame = mask_uid_region(self.ctx.controller.capture())
+
+        claimed_assist = False
+        dispatched_assist = False
+
+        if self._is_on_assist_overview(frame):
+            # 1. If a bottom-bar 一键领取 / 全部领取 button exists, claim completed assists first
+            claim_btn = self._find_button_in_bottom_bar(frame, self.ASSIST_CLAIM_KEYWORDS)
+            if claim_btn is not None:
+                kw, pt = claim_btn
+                self.ctx.log(f"[城市地产] 协助总览检测到「{kw}」({pt.x}, {pt.y})，点击收取协助奖励")
+                self.ctx.controller.click(pt)
+                self.ctx.sleep(1.1)
+                self._dismiss_reward_toast_if_present()
+                # Neutral tap in case reward overlay didn't show standard text
+                self.ctx.controller.click(Point(960, 880))
+                self.ctx.sleep(0.6)
+                claimed_assist = True
+                frame = mask_uid_region(self.ctx.controller.capture())
+
+            # 2. Check bottom bar for 「一键协助」 (dispatch idle assistants automatically!)
+            status_area = self.ctx.screen_registry.get_area("property", "协助上限状态区")
+            for attempt in range(2):
+                dispatch_btn = self._find_button_in_bottom_bar(frame, self.ASSIST_DISPATCH_KEYWORDS)
+                if dispatch_btn is not None:
+                    kw, pt = dispatch_btn
+                    self.ctx.log(f"[城市地产] 协助总览检测到「{kw}」({pt.x}, {pt.y})，自动派出助手协助")
+                    self.ctx.controller.click(pt)
+                    self.ctx.sleep(1.2)
+                    # Handle optional confirmation modal or toast
+                    post = mask_uid_region(self.ctx.controller.capture())
+                    confirm_hit = self.ctx.vision.find_text(post, Rect(950, 560, 1340, 860), "确认", lcs_threshold=0.6)
+                    if confirm_hit.found and confirm_hit.center:
+                        self.ctx.controller.click(confirm_hit.center)
+                        self.ctx.sleep(0.9)
+                    self._dismiss_reward_toast_if_present()
+                    dispatched_assist = True
+                    frame = mask_uid_region(self.ctx.controller.capture())
+                    break
+
+                status_txt = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(frame, status_area.rect))
+                if self.is_assist_quota_full(status_txt):
+                    self.ctx.log(f"[城市地产] ℹ 协助位已满（{status_txt}），无需点击一键协助")
+                    break
+                if attempt == 0:
+                    self.ctx.sleep(0.6)
+                    frame = mask_uid_region(self.ctx.controller.capture())
+
+            after_status = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(frame, status_area.rect))
+            if dispatched_assist:
+                self._assist_summary = f"已执行一键协助（{after_status or '派驻完成'}）"
+                self.ctx.log(f"[城市地产] ✅ {self._assist_summary}")
+            elif claimed_assist:
+                self._assist_summary = f"已收取协助奖励（{after_status or '完成'}）"
+            else:
+                self._assist_summary = f"协助无需补派（{after_status or '已满'}）"
+
+            # Exit 协助总览 back to 城市地产 main view
+            self.ctx.controller.key_press("esc")
+            self.ctx.sleep(0.8)
+        else:
+            self.ctx.log("[城市地产] 未能进入协助总览界面，跳过协助操作")
+
+        return NodeResult.ok(
+            reassigned=True,
+            claimed_assist=claimed_assist,
+            one_click_assist=dispatched_assist,
+        )
+
+    @node_from("检查并领取协助奖励 + 一键协助")
     @operation_node("返回主菜单")
     def back_menu(self) -> NodeResult:
         self.ctx.goto_screen("main_menu")
-        msg = f"城市地产处理完成：{self._claim_summary}" if self._claim_summary else "城市地产收租与协助处理完成"
+        parts = [p for p in (self._claim_summary, self._assist_summary) if p]
+        msg = f"城市地产处理完成：{'；'.join(parts)}" if parts else "城市地产收租与协助处理完成"
         return NodeResult.ok(msg)

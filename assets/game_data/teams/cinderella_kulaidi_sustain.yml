@@ -149,15 +149,32 @@ loop:
 reactive_rules:
   - name: 闪光完美化解反击
     trigger: parry_flash
-    priority: 120
-    cooldown_sec: 1.5
+    priority: 125
+    cooldown_sec: 0.9
     actions:
       - op: parry
-        comment: 检测到敌方闪光立即化解
+        hold_sec: 0.05
+        wait_after_sec: 0.08
+        comment: 检测到敌方黄光立即右键谐振
       - op: attack
         repeat: 2
-        interval_sec: 0.12
+        hold_sec: 0.05
+        interval_sec: 0.08
         comment: 化解后迅速反打
+  - name: 红光闪避反击
+    trigger: red_flash
+    priority: 122
+    cooldown_sec: 0.9
+    actions:
+      - op: dodge
+        hold_sec: 0.05
+        wait_after_sec: 0.06
+        comment: 红光精准闪避
+      - op: attack
+        repeat: 2
+        hold_sec: 0.05
+        interval_sec: 0.07
+        comment: 闪避后快速左键闪避反击
   - name: 破盾处决收割
     trigger: execution_prompt
     priority: 115

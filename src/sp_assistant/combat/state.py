@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from sp_assistant.combat.flash_detector import DEFAULT_FLASH_ROI, FlashClassifierDetector
 from sp_assistant.core.resolution import Rect
 from sp_assistant.core.vision import VisionEngine, crop_roi, lcs_ratio
 
@@ -37,8 +38,8 @@ class StateEntry:
 class BattleCueROIs:
     """1080p normalized ROIs for real-time combat visual cue detection."""
 
-    parry_flash: Rect = Rect(520, 200, 1400, 740)
-    red_flash: Rect = Rect(520, 200, 1400, 740)
+    parry_flash: Rect = DEFAULT_FLASH_ROI
+    red_flash: Rect = DEFAULT_FLASH_ROI
     execution_prompt: Rect = Rect(840, 630, 1080, 750)
     low_hp_warning: Rect = Rect(710, 965, 1210, 1010)
     skill_ready: Rect = Rect(1520, 910, 1640, 1020)
@@ -48,6 +49,7 @@ class BattleCueROIs:
 
 
 DEFAULT_CUE_ROIS = BattleCueROIs()
+_SINGLE_FRAME_FLASH_DETECTOR = FlashClassifierDetector()
 
 
 def detect_flash_reaction(
@@ -55,7 +57,7 @@ def detect_flash_reaction(
     vision: VisionEngine,
     rois: BattleCueROIs = DEFAULT_CUE_ROIS,
 ) -> str | None:
-    """Fast <1ms HSV flash cue detector for real-time combat loops (zero OCR).
+    """Fast <2ms starburst flash detector for combat loops (zero OCR).
 
     Returns:
         'yellow' -> enemy yellow/gold flash (click RMB to Parry/Resonance 谐振)
@@ -64,21 +66,13 @@ def detect_flash_reaction(
     """
     if frame is None or frame.size == 0:
         return None
-    yellow = vision.match_hsv_ratio(
-        frame, rois.parry_flash, (16, 165, 225), (36, 255, 255), min_ratio=0.015
+    detector = (
+        _SINGLE_FRAME_FLASH_DETECTOR
+        if rois.parry_flash == DEFAULT_FLASH_ROI
+        else FlashClassifierDetector(roi=rois.parry_flash)
     )
-    if yellow.found:
-        return "yellow"
-
-    red_lo = vision.match_hsv_ratio(
-        frame, rois.red_flash, (0, 175, 215), (8, 255, 255), min_ratio=0.015
-    )
-    red_hi = vision.match_hsv_ratio(
-        frame, rois.red_flash, (172, 175, 215), (180, 255, 255), min_ratio=0.015
-    )
-    if red_lo.found or red_hi.found:
-        return "red"
-    return None
+    res = detector.detect(frame, use_temporal=False)
+    return res.kind
 
 _DEFAULT_ACTION_ENERGY_GAIN: dict[str, float] = {
     "attack": 7.5,
@@ -330,21 +324,11 @@ class BattleStateTracker:
 
         self._last_vision_poll = now
 
-        # 1a. Golden/yellow flash (黄光 -> 右键谐振/招架) in central combat arena
-        parry_res = vision.match_hsv_ratio(
-            frame, self.rois.parry_flash, (16, 165, 225), (36, 255, 255), min_ratio=0.015
-        )
-        if parry_res.found:
+        # 1. Unified starburst yellow/red flash detection (yellow parry > red dodge counter)
+        flash_kind = detect_flash_reaction(frame, vision, self.rois)
+        if flash_kind == "yellow":
             detected.add("parry_flash")
-
-        # 1b. Crimson/red flash (红光 -> Shift 闪避 + 左键闪避反击) in central combat arena
-        red_lo = vision.match_hsv_ratio(
-            frame, self.rois.red_flash, (0, 175, 215), (8, 255, 255), min_ratio=0.015
-        )
-        red_hi = vision.match_hsv_ratio(
-            frame, self.rois.red_flash, (172, 175, 215), (180, 255, 255), min_ratio=0.015
-        )
-        if (red_lo.found or red_hi.found) and "parry_flash" not in detected:
+        elif flash_kind == "red":
             detected.add("red_flash")
 
         # 2. Low-HP red danger warning (check both low-hue and high-hue HSV red bands)

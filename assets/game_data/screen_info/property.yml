@@ -23,6 +23,21 @@ area_list:
     pc_rect: [1550, 148, 1790, 195]
     text: 协助完成
     calibrated: true
+  - area_name: 协助总览标题
+    id_mark: false
+    pc_rect: [96, 58, 230, 102]
+    text: 协助总览
+    calibrated: true
+  - area_name: 协助上限状态区
+    id_mark: false
+    pc_rect: [1560, 120, 1870, 185]
+    text: 已达到协助上限
+    calibrated: true
+  - area_name: 协助底部操作栏
+    id_mark: false
+    pc_rect: [200, 840, 1880, 1065]
+    text: 一键协助
+    calibrated: true
   - area_name: 空白处确认关闭弹窗
     id_mark: false
     pc_rect: [860, 880, 1060, 940]

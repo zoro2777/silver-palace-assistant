@@ -24,9 +24,9 @@ import yaml
 
 from sp_assistant.combat.auto_planner import detect_live_squad, synthesize_team_rotation
 from sp_assistant.combat.engine import AutoBattleOperator, _send_win32_middle_click
+from sp_assistant.combat.flash_detector import AsyncFlashWatcher, FlashClassifierDetector
 from sp_assistant.combat.loader import CombatAssetRepository
 from sp_assistant.combat.schema import TeamRotationConfig
-from sp_assistant.combat.state import detect_flash_reaction
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.operation import NodeResult, Operation, node_from, operation_node
 from sp_assistant.core.resolution import Point, Rect
@@ -491,28 +491,31 @@ class HilbertHotelTask(Operation):
         self.ctx.current_screen = "battle"
         t0 = time.perf_counter()
         last_chk = 0.0
-        last_flash_chk = 0.0
-        last_flash_act = 0.0
         last_assist_fallback = 0.0
         last_lock = 0.0
         misses = 0
 
+        # Launch ZZZ-OD-style 30Hz async flash watcher so hotel combat also reacts in ~35ms
+        flash_watcher = AsyncFlashWatcher(
+            self.ctx.controller,
+            detector=FlashClassifierDetector(model_dir=self.ctx.assets_dir / "models" / "flash_classifier"),
+            check_interval_sec=0.035,
+            cooldown_sec=1.05,
+            global_cooldown_sec=0.95,
+            event_ttl_sec=0.45,
+        )
+        flash_watcher.start()
+
         def _react_to_flash_if_needed() -> bool:
-            nonlocal last_flash_chk, last_flash_act
-            now_f = time.perf_counter()
-            if now_f - last_flash_chk < 0.25 or now_f - last_flash_act < 0.85:
-                return False
-            last_flash_chk = now_f
-            f_img = mask_uid_region(self.ctx.controller.capture())
-            cue = detect_flash_reaction(f_img, self.ctx.vision)
-            if cue == "yellow":
-                last_flash_act = now_f
+            cue = flash_watcher.consume_flash()
+            if cue == "parry_flash":
+                self.ctx.log("[旅馆战斗] ⚡ 检测到黄光 → 右键谐振反击")
                 self.ctx.controller.key_press("rmb", hold_sec=0.05)  # 黄光右键谐振/招架
                 self.ctx.sleep(0.06)
                 self.ctx.controller.key_press("lmb", hold_sec=0.05)
                 return True
-            if cue == "red":
-                last_flash_act = now_f
+            if cue == "red_flash":
+                self.ctx.log("[旅馆战斗] ⚡ 检测到红光 → Shift 闪避 + 左键闪避反击")
                 self.ctx.controller.key_press("shift", hold_sec=0.05)  # 红光精准闪避
                 self.ctx.sleep(0.06)
                 self.ctx.controller.key_press("lmb", hold_sec=0.05)  # 快速左键闪避反击
@@ -521,80 +524,94 @@ class HilbertHotelTask(Operation):
                 return True
             return False
 
-        # Lock onto nearest enemy immediately at battle start
-        _send_win32_middle_click(hold_sec=0.04)
-        self.ctx.controller.key_press("w", hold_sec=0.25)
+        try:
+            # Lock onto nearest enemy immediately at battle start
+            _send_win32_middle_click(hold_sec=0.04)
+            self.ctx.controller.key_press("w", hold_sec=0.25)
 
-        while time.perf_counter() - t0 < max_seconds:
-            if self.ctx.should_stop():
-                return "stopped"
-            self.ctx.wait_if_paused()
+            while time.perf_counter() - t0 < max_seconds:
+                if self.ctx.should_stop():
+                    return "stopped"
+                self.ctx.wait_if_paused()
 
-            now = time.perf_counter()
+                now = time.perf_counter()
 
-            # 0. Ultra-fast <2ms Yellow/Red flash reaction (RMB resonance / Shift+LMB dodge counter)
-            _react_to_flash_if_needed()
+                # 0. Preemptive 30Hz async Yellow/Red flash reaction
+                _react_to_flash_if_needed()
 
-            # 1. Ultra-lightweight victory check: ONLY 1 tiny top-left OCR every 3.2s (~0.09s)
-            if now - last_chk >= 3.2:
-                last_chk = now
-                safe = mask_uid_region(self.ctx.controller.capture())
-                # Fast <1ms bottom-left energy check -> fire ready 2/3/4 assist skills immediately!
-                for ready_key in self._detect_ready_assist_slots(safe):
-                    self.ctx.controller.key_press(ready_key, hold_sec=0.05)
-                    self.ctx.sleep(0.04)
+                # 1. Ultra-lightweight victory check: ONLY 1 tiny top-left OCR every 3.2s (~0.09s)
+                if now - last_chk >= 3.2:
+                    last_chk = now
+                    safe = mask_uid_region(self.ctx.controller.capture())
+                    # Fast <1ms bottom-left energy check -> fire ready 2/3/4 assist skills immediately!
+                    for ready_key in self._detect_ready_assist_slots(safe):
+                        self.ctx.controller.key_press(ready_key, hold_sec=0.05)
+                        self.ctx.sleep(0.04)
 
-                top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 345)))
-                if any(k in top for k in ("催化剂", "礼宾卡", "纪念品", "选择一扇门", "通关", "结算")):
-                    return "victory"
-                if any(k in top for k in ("击败", "敌人", "首领", "波次", "消灭", "剩余")):
-                    misses = 0
-                else:
-                    # Only invoke full settlement check when combat objective vanished
-                    if self._is_hotel_settled(safe):
-                        return "settled"
-                    misses += 1
-                    if misses >= 2:
+                    top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 345)))
+                    if any(k in top for k in ("催化剂", "礼宾卡", "纪念品", "选择一扇门", "通关", "结算")):
                         return "victory"
+                    if any(k in top for k in ("击败", "敌人", "首领", "波次", "消灭", "剩余")):
+                        misses = 0
+                    else:
+                        # Only invoke full settlement check when combat objective vanished
+                        if self._is_hotel_settled(safe):
+                            return "settled"
+                        misses += 1
+                        if misses >= 2:
+                            return "victory"
 
-            # 2. Periodic re-lock (mmb) + short gap-close step (w) to stay on target
-            if now - last_lock >= 3.0:
-                last_lock = now
-                _send_win32_middle_click(hold_sec=0.04)
-                self.ctx.controller.key_press("w", hold_sec=0.18)
+                # 2. Periodic re-lock (mmb) + short gap-close step (w) to stay on target
+                if now - last_lock >= 3.0:
+                    last_lock = now
+                    _send_win32_middle_click(hold_sec=0.04)
+                    self.ctx.controller.key_press("w", hold_sec=0.18)
 
-            # 3. Fallback bottom-left 2/3/4 assist skill pulse every 4.2s (no-op if not full energy)
-            if now - last_assist_fallback >= 4.2:
-                last_assist_fallback = now
-                for assist_key in ("2", "3", "4"):
+                # 3. Fallback bottom-left 2/3/4 assist skill pulse every 4.2s (no-op if not full energy)
+                if now - last_assist_fallback >= 4.2:
+                    last_assist_fallback = now
+                    for assist_key in ("2", "3", "4"):
+                        if self.ctx.should_stop():
+                            return "stopped"
+                        if _react_to_flash_if_needed():
+                            break
+                        self.ctx.controller.key_press(assist_key, hold_sec=0.04)
+                        self.ctx.sleep(0.04)
+
+                # 4. Continuous Lead Character (Slot 1) aggressive combo string + preemptive flash checks
+                if not _react_to_flash_if_needed():
+                    self.ctx.controller.key_press("q", hold_sec=0.05)
+                    self.ctx.sleep(0.04)
+                if not _react_to_flash_if_needed():
+                    self.ctx.controller.key_press("e", hold_sec=0.05)
+                    self.ctx.sleep(0.06)
+                for _hit_i in range(6):
                     if self.ctx.should_stop():
                         return "stopped"
-                    self.ctx.controller.key_press(assist_key, hold_sec=0.04)
-                    self.ctx.sleep(0.04)
+                    if _react_to_flash_if_needed():
+                        continue
+                    self.ctx.controller.key_press("lmb", hold_sec=0.05)
+                    self.ctx.sleep(0.07)
+                if not _react_to_flash_if_needed():
+                    self.ctx.controller.key_press("lmb", hold_sec=0.38)  # Charged Heavy Attack
+                    self.ctx.sleep(0.06)
+                for _ in range(2):
+                    if self.ctx.should_stop():
+                        return "stopped"
+                    if _react_to_flash_if_needed():
+                        continue
+                    self.ctx.controller.key_press("lmb", hold_sec=0.05)
+                    self.ctx.sleep(0.07)
+                if not _react_to_flash_if_needed():
+                    self.ctx.controller.key_press("f", hold_sec=0.05)  # Opportunistic execution
 
-            # 4. Continuous Lead Character (Slot 1) aggressive combo string + inline flash reactions
-            self.ctx.controller.key_press("q", hold_sec=0.05)
-            self.ctx.sleep(0.04)
-            self.ctx.controller.key_press("e", hold_sec=0.05)
-            self.ctx.sleep(0.06)
-            for hit_i in range(6):
-                if self.ctx.should_stop():
-                    return "stopped"
-                if hit_i == 3:
-                    _react_to_flash_if_needed()
-                self.ctx.controller.key_press("lmb", hold_sec=0.05)
-                self.ctx.sleep(0.07)
-            _react_to_flash_if_needed()
-            self.ctx.controller.key_press("lmb", hold_sec=0.38)  # Charged Heavy Attack
-            self.ctx.sleep(0.06)
-            for _ in range(2):
-                if self.ctx.should_stop():
-                    return "stopped"
-                self.ctx.controller.key_press("lmb", hold_sec=0.05)
-                self.ctx.sleep(0.07)
-            self.ctx.controller.key_press("f", hold_sec=0.05)  # Opportunistic execution
-
-        return "timeout"
+            return "timeout"
+        finally:
+            flash_watcher.stop()
+            self.ctx.log(
+                f"[旅馆战斗] 异步红/黄光监测结束：采样 {flash_watcher.frames_checked} 帧，"
+                f"黄光 {flash_watcher.yellow_detections} 次 / 红光 {flash_watcher.red_detections} 次"
+            )
 
     def _try_grapple_if_prompted(self, safe_img: np.ndarray) -> bool:
         """If [F] 钩索 appears near top-center while moving across a room, press F to zip forward."""

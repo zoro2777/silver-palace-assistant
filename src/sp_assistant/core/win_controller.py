@@ -10,6 +10,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import threading
 import time
 from abc import ABC, abstractmethod
 from ctypes import wintypes
@@ -112,6 +113,10 @@ class GameController(ABC):
     def capture(self) -> np.ndarray:
         """Capture game client area as BGR uint8 ndarray (normalized to 1080p if needed)."""
         ...
+
+    def capture_fast(self) -> np.ndarray:
+        """Low-latency thread-safe capture used by high-frequency combat flash detection."""
+        return self.capture()
 
     @abstractmethod
     def click(self, pt: Point, button: str = "left", hold_sec: float = 0.05) -> None:
@@ -234,6 +239,50 @@ class Win32GameController(GameController):
         self.auto_scale = auto_scale
         self.require_foreground = require_foreground
         self._cached_hwnd: int = 0
+        self._cached_title: str = ""
+        self._cached_proc: str = ""
+        self._cached_pid: int = 0
+        self._capture_lock = threading.Lock()
+
+    def _get_cached_window_info(self) -> WindowInfo | None:
+        """Fast <0.05ms Win32 check on cached HWND (avoids EnumWindows + psutil on every frame/key)."""
+        if sys.platform != "win32" or not self._cached_hwnd:
+            return None
+        user32 = ctypes.windll.user32
+        hwnd = self._cached_hwnd
+        if not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
+            self._cached_hwnd = 0
+            return None
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG), ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+
+        class POINT(ctypes.Structure):
+            _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+        crect = RECT()
+        if not user32.GetClientRect(hwnd, ctypes.byref(crect)):
+            self._cached_hwnd = 0
+            return None
+        cw = int(crect.right - crect.left)
+        ch = int(crect.bottom - crect.top)
+        if cw <= 0 or ch <= 0:
+            self._cached_hwnd = 0
+            return None
+        pt = POINT(0, 0)
+        user32.ClientToScreen(hwnd, ctypes.byref(pt))
+        fg_hwnd = int(user32.GetForegroundWindow())
+        return WindowInfo(
+            hwnd=int(hwnd),
+            title=self._cached_title,
+            process_name=self._cached_proc,
+            pid=self._cached_pid,
+            client_left=int(pt.x),
+            client_top=int(pt.y),
+            client_width=cw,
+            client_height=ch,
+            is_foreground=(int(hwnd) == fg_hwnd),
+        )
 
     def _get_process_name(self, pid: int) -> str:
         try:
@@ -305,6 +354,9 @@ class Win32GameController(GameController):
         return results
 
     def get_window_info(self) -> WindowInfo | None:
+        cached = self._get_cached_window_info()
+        if cached is not None:
+            return cached
         windows = self.list_candidate_windows()
         if not windows:
             self._cached_hwnd = 0
@@ -320,6 +372,9 @@ class Win32GameController(GameController):
         )
         chosen = windows[0]
         self._cached_hwnd = chosen.hwnd
+        self._cached_title = chosen.title
+        self._cached_proc = chosen.process_name
+        self._cached_pid = chosen.pid
         return chosen
 
     def get_resolution_profile(self) -> ResolutionProfile:
@@ -421,17 +476,30 @@ class Win32GameController(GameController):
         return bgr
 
     def capture(self) -> np.ndarray:
-        info = self.get_window_info()
-        if info is None:
-            raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
-        # Prefer PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT) first so occluded windows
-        # still produce clean unoccluded game frames; fallback to desktop BitBlt if needed.
-        frame = self._capture_raw(info, use_print_window=True)
-        if float(frame.mean()) < 1.0:
-            fallback = self._capture_raw(info, use_print_window=False)
-            if float(fallback.mean()) > float(frame.mean()):
-                return fallback
-        return frame
+        with self._capture_lock:
+            info = self.get_window_info()
+            if info is None:
+                raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
+            # Prefer PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT) first so occluded windows
+            # still produce clean unoccluded game frames; fallback to desktop BitBlt if needed.
+            frame = self._capture_raw(info, use_print_window=True)
+            if float(frame.mean()) < 1.0:
+                fallback = self._capture_raw(info, use_print_window=False)
+                if float(fallback.mean()) > float(frame.mean()):
+                    return fallback
+            return frame
+
+    def capture_fast(self) -> np.ndarray:
+        """~2-4ms thread-safe foreground BitBlt capture for 30Hz combat flash watching."""
+        with self._capture_lock:
+            info = self.get_window_info()
+            if info is None:
+                raise RuntimeError("ERR:GAME_WINDOW_NOT_FOUND")
+            if info.is_foreground:
+                frame = self._capture_raw(info, use_print_window=False)
+                if float(frame.mean()) >= 1.0:
+                    return frame
+            return self._capture_raw(info, use_print_window=True)
 
     def bring_to_foreground(self) -> bool:
         """Attempt to restore and activate the game window via standard Win32 APIs."""

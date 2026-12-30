@@ -259,3 +259,187 @@ def test_stamina_farm_skips_before_entering_when_below_min(monkeypatch) -> None:
     assert res.status.value == "skipped"
     assert task._completed_runs == 0
     assert visited == ["stamina_domains", "main_menu"]
+
+
+def test_property_assist_one_click_claim_and_dispatch(monkeypatch) -> None:
+    """Verify 城市地产 -> 协助总览 claims rewards and clicks bottom '一键协助' (never '召回')."""
+    import numpy as np
+
+    from sp_assistant.core.resolution import Point, Rect
+    from sp_assistant.tasks.property_income import PropertyIncomeTask
+
+    assert PropertyIncomeTask.is_assist_quota_full("已达到协助上限：3/3") is True
+    assert PropertyIncomeTask.is_assist_quota_full("已达到协助上限：1/3") is False
+    assert PropertyIncomeTask.is_assist_quota_full("") is False
+
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=False)
+    task = PropertyIncomeTask(ctx)
+
+    stage = {"step": "claimable"}  # claimable -> ready_dispatch -> full
+    clicked_pts: list[tuple[int, int]] = []
+
+    monkeypatch.setattr(ctx, "sleep", lambda sec: None)
+    monkeypatch.setattr(ctx.controller, "capture", lambda: np.zeros((1080, 1920, 3), dtype=np.uint8))
+    monkeypatch.setattr(ctx.controller, "key_press", lambda *a, **kw: None)
+    monkeypatch.setattr(ctx, "click_area", lambda *a, **kw: None)
+    monkeypatch.setattr(task, "_is_on_assist_overview", lambda _f: True)
+    monkeypatch.setattr(task, "_dismiss_reward_toast_if_present", lambda: False)
+
+    def _fake_click(pt: Point, button: str = "left", hold_sec: float = 0.05) -> None:
+        clicked_pts.append((pt.x, pt.y))
+        if (pt.x, pt.y) == (1400, 960):
+            stage["step"] = "ready_dispatch"
+        elif (pt.x, pt.y) == (1650, 960):
+            stage["step"] = "full"
+
+    monkeypatch.setattr(ctx.controller, "click", _fake_click)
+
+    def _fake_ocr_rect(_frame, rect: Rect):
+        # Bottom bar scan
+        if rect.y1 >= 800:
+            if stage["step"] == "claimable":
+                return [
+                    ("召回", 0.99, Rect(1670, 900, 1720, 930)),
+                    ("一键领取", 0.98, Rect(1320, 940, 1480, 980)),
+                ]
+            if stage["step"] == "ready_dispatch":
+                return [
+                    ("召回", 0.99, Rect(1670, 900, 1720, 930)),
+                    ("一键协助", 0.99, Rect(1570, 940, 1730, 980)),
+                ]
+            return []
+        # Top-right quota status scan
+        if stage["step"] == "full":
+            return [("已达到协助上限：3/3", 0.99, Rect(1630, 134, 1842, 167))]
+        return [("协助中：0/3", 0.99, Rect(1630, 134, 1842, 167))]
+
+    monkeypatch.setattr(ctx.vision, "ocr_rect", _fake_ocr_rect)
+    monkeypatch.setattr(
+        ctx.vision,
+        "find_text",
+        lambda *a, **kw: type("H", (), {"found": False, "center": None, "matched_text": ""})(),
+    )
+
+    res = task.reassign_assistants()
+    assert res.data["claimed_assist"] is True
+    assert res.data["one_click_assist"] is True
+    assert (1400, 960) in clicked_pts  # 一键领取
+    assert (1650, 960) in clicked_pts  # 一键协助
+    assert (1695, 915) not in clicked_pts  # NEVER 召回
+
+
+def test_affinity_gift_multi_click_spillover_on_second_slot(monkeypatch) -> None:
+    """When Slot 1 has stock=1 and Slot 2 has stock=15, need=3 must click Slot 1 once & Slot 2 TWICE."""
+    import numpy as np
+
+    from sp_assistant.core.resolution import Point
+    from sp_assistant.tasks.affinity_gift import AffinityGiftTask
+
+    assert AffinityGiftTask.parse_gift_slot_badge("2|15") == (2, 15)
+    assert AffinityGiftTask.parse_gift_slot_badge("1l10") == (1, 10)
+
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=False)
+    task = AffinityGiftTask(ctx)
+
+    slot_stocks = {108: 1, 204: 15, 300: 8}
+    slot_selected = {108: 0, 204: 0, 300: 0}
+    clicks_per_slot: dict[int, int] = {}
+
+    monkeypatch.setattr(ctx, "sleep", lambda sec: None)
+    monkeypatch.setattr(ctx.controller, "capture", lambda: np.zeros((1080, 1920, 3), dtype=np.uint8))
+
+    def _fake_click(pt: Point, button: str = "left", hold_sec: float = 0.05) -> None:
+        sx = pt.x
+        clicks_per_slot[sx] = clicks_per_slot.get(sx, 0) + 1
+        if sx in slot_stocks and slot_selected[sx] < slot_stocks[sx]:
+            slot_selected[sx] += 1
+
+    monkeypatch.setattr(ctx.controller, "click", _fake_click)
+
+    def _fake_badge(_img, sx: int) -> tuple[int, int | None]:
+        if sx not in slot_stocks:
+            return 0, 0
+        # Simulate an OCR slash drop on Slot 2's 2nd tap -> right-side (+3) must still verify it!
+        if sx == 204 and slot_selected[204] == 2:
+            return 0, 215
+        return slot_selected[sx], slot_stocks[sx]
+
+    monkeypatch.setattr(task, "_read_gift_slot_badge", _fake_badge)
+    monkeypatch.setattr(
+        task,
+        "_read_gift_ui_status",
+        lambda _img: (3, 3, sum(slot_selected.values()), 12),
+    )
+
+    total_sel, any_stock = task._select_gifts_across_slots(3)
+    assert total_sel == 3
+    assert any_stock is True
+    assert clicks_per_slot.get(108) == 1
+    assert clicks_per_slot.get(204) == 2
+    assert 300 not in clicks_per_slot
+
+
+def test_zzz_od_style_flash_detector_temporal_spike_and_async_watcher() -> None:
+    """Verify localized starburst detection, static-light rejection, async watcher & all team YAMLs."""
+    import time
+
+    import cv2
+    import numpy as np
+
+    from sp_assistant.combat.flash_detector import AsyncFlashWatcher, FlashClassifierDetector
+    from sp_assistant.combat.loader import CombatAssetRepository
+    from sp_assistant.core.win_controller import MockGameController
+
+    detector = FlashClassifierDetector()
+
+    # 1. Static dim ambient torch across 5 frames -> must NOT trigger after warmup
+    ambient = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    warm_hsv = np.full((34, 34, 3), (24, 150, 220), dtype=np.uint8)
+    ambient[320:354, 620:654] = cv2.cvtColor(warm_hsv, cv2.COLOR_HSV2BGR)
+    for _ in range(5):
+        res_amb = detector.detect(ambient, use_temporal=True)
+        assert res_amb.kind is None
+
+    # 2. Sudden localized enemy yellow starburst (60x60 at 1080p = only ~0.3% of ROI!) -> MUST trigger 'yellow'
+    yellow_burst = ambient.copy()
+    y_halo = np.full((60, 60, 3), (26, 210, 245), dtype=np.uint8)
+    yellow_burst[440:500, 920:980] = cv2.cvtColor(y_halo, cv2.COLOR_HSV2BGR)
+    yellow_burst[460:480, 940:960] = (255, 255, 255)  # blinding white-hot flash core
+    res_y = detector.detect(yellow_burst, use_temporal=True)
+    assert res_y.kind == "yellow"
+
+    # 3. Return to calm frames, then sudden localized red starburst -> MUST trigger 'red'
+    for _ in range(4):
+        detector.detect(ambient, use_temporal=True)
+    red_burst = ambient.copy()
+    r_halo = np.full((60, 60, 3), (3, 220, 240), dtype=np.uint8)
+    red_burst[440:500, 920:980] = cv2.cvtColor(r_halo, cv2.COLOR_HSV2BGR)
+    red_burst[460:480, 940:960] = (255, 255, 255)
+    res_r = detector.detect(red_burst, use_temporal=True)
+    assert res_r.kind == "red"
+
+    # 4. AsyncFlashWatcher detects a yellow starburst in background thread within <200ms
+    ctrl = MockGameController()
+    ctrl.set_frame(ambient)
+    watcher = AsyncFlashWatcher(ctrl, check_interval_sec=0.02, cooldown_sec=0.3)
+    watcher.start()
+    try:
+        time.sleep(0.08)
+        ctrl.set_frame(yellow_burst)
+        cue = None
+        for _ in range(20):
+            cue = watcher.consume_flash()
+            if cue is not None:
+                break
+            time.sleep(0.02)
+        assert cue == "parry_flash"
+        assert watcher.yellow_detections >= 1
+    finally:
+        watcher.stop()
+
+    # 5. All static team YAML profiles include BOTH parry_flash and red_flash reactive rules
+    repo = CombatAssetRepository(PROJECT_ROOT / "assets" / "game_data")
+    for team in repo.list_teams():
+        triggers = {r.trigger for r in team.reactive_rules}
+        assert "parry_flash" in triggers, f"{team.team_id} missing parry_flash"
+        assert "red_flash" in triggers, f"{team.team_id} missing red_flash"
