@@ -7,6 +7,7 @@ attempts safe ESC evacuation, and raises RedlineViolationError (never silently i
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -49,9 +50,28 @@ PAYMENT_KEYWORDS: tuple[str, ...] = (
     "支付宝",
     "购买等级",
     "查看真理的蓝图",
-    "¥",
-    "￥",
+    "充值金额",
+    "扫码支付",
 )
+
+# Payment-exclusive context keywords that confirm a currency symbol ('¥'/'￥') is a real top-up screen
+# (excludes generic '购买' which also appears in in-game coin shops like 桌边服务 / 银河商港)
+PAYMENT_CURRENCY_CONTEXT_KEYWORDS: tuple[str, ...] = (
+    "充值",
+    "支付",
+    "礼包",
+    "月卡",
+    "首充",
+    "实付",
+    "订单",
+    "扫码",
+    "人民币",
+    "CNY",
+)
+
+# Matches genuine CNY price tags (e.g. '¥6.00', '￥30.00', '¥648') while rejecting single-glyph icon noise like '￥8'
+_DECIMAL_CURRENCY_RE = re.compile(r"[¥￥]\s*\d+\.\d{2}(?:\D|$)")
+_TIER_CURRENCY_RE = re.compile(r"[¥￥]\s*(?:6|12|18|30|68|98|128|198|328|648)(?:\.00)?(?:\D|$)")
 
 GACHA_KEYWORDS: tuple[str, ...] = (
     "破幕1次",
@@ -88,7 +108,10 @@ class RedlineGuard:
         if not self.enabled or not hits:
             return None
 
-        for raw_text, _conf, rect in hits:
+        currency_tier_hits: list[tuple[str, Any]] = []
+        has_payment_context = False
+
+        for raw_text, conf, rect in hits:
             compact = raw_text.replace(" ", "").replace("「", "").replace("」", "")
             if not compact:
                 continue
@@ -96,6 +119,12 @@ class RedlineGuard:
                 for kw in PAYMENT_KEYWORDS:
                     if kw in compact:
                         return RedlineViolation("payment", kw, raw_text, rect)
+                if any(ctx_kw in compact for ctx_kw in PAYMENT_CURRENCY_CONTEXT_KEYWORDS):
+                    has_payment_context = True
+                if conf >= 0.85 and _DECIMAL_CURRENCY_RE.search(compact):
+                    return RedlineViolation("payment", "CNY_PRICE", raw_text, rect)
+                if conf >= 0.80 and _TIER_CURRENCY_RE.search(compact):
+                    currency_tier_hits.append((raw_text, rect))
             if self.block_gacha:
                 for kw in GACHA_KEYWORDS:
                     if kw in compact:
@@ -104,6 +133,12 @@ class RedlineGuard:
                 for kw in CRYSTAL_KEYWORDS:
                     if kw in compact:
                         return RedlineViolation("crystal_refill", kw, raw_text, rect)
+
+        # Require >=2 real CNY tier tags (e.g. ¥68 + ¥198 top-up grid) OR explicit payment context + tier tag
+        if self.block_payment and currency_tier_hits:
+            if len(currency_tier_hits) >= 2 or has_payment_context:
+                raw_text, rect = currency_tier_hits[0]
+                return RedlineViolation("payment", "CNY_TIER", raw_text, rect)
         return None
 
     def scan_frame(self, frame: np.ndarray, vision: VisionEngine) -> RedlineViolation | None:

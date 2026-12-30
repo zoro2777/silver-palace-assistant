@@ -54,9 +54,23 @@ def test_background_2d_flag_and_foreground_scope_nesting():
 def test_redline_guard_blocks_payment_gacha_and_evacuates():
     guard = RedlineGuard(enabled=True)
 
-    # Benign screens pass cleanly
-    benign = [("待办事项", 0.99, Rect(80, 40, 220, 90)), ("跳过剧情", 0.98, Rect(1200, 820, 1340, 870))]
+    # Benign screens pass cleanly (including single-glyph OCR noise like '￥8' on coin shops!)
+    benign = [
+        ("待办事项", 0.99, Rect(80, 40, 220, 90)),
+        ("跳过剧情", 0.98, Rect(1200, 820, 1340, 870)),
+        ("桌边服务", 0.99, Rect(433, 229, 587, 270)),
+        ("￥8", 0.85, Rect(805, 461, 860, 492)),
+        ("购买", 0.99, Rect(865, 461, 915, 492)),
+    ]
     assert guard.scan_ocr_hits(benign) is None
+
+    # Genuine CNY decimal price or multi-tier top-up grid still triggers payment redline
+    v_dec = guard.scan_ocr_hits([("￥30.00", 0.95, Rect(400, 300, 520, 340))])
+    assert v_dec is not None and v_dec.category == "payment"
+    v_grid = guard.scan_ocr_hits(
+        [("¥68", 0.92, Rect(300, 300, 380, 340)), ("¥198", 0.94, Rect(500, 300, 590, 340))]
+    )
+    assert v_grid is not None and v_grid.category == "payment"
 
     # Payment hit
     v_pay = guard.scan_ocr_hits([("购买哲人石 ¥648", 0.99, Rect(400, 300, 700, 360))])
