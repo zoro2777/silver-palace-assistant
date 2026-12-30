@@ -24,13 +24,50 @@ CHARACTER_NAME_ALIASES: dict[str, str] = {
     "灰姑娘": "cinderella",
     "厄什栗·灰姑娘": "cinderella",
     "考狄莱": "kaodilai",
+    "考狄萊": "kaodilai",
     "馨西亚二世": "cynthia_ii",
+    "馨西亞二世": "cynthia_ii",
     "馨西亚": "cynthia_ii",
+    "二世": "cynthia_ii",
     "库拉蒂": "kulaidi",
+    "庫拉蒂": "kulaidi",
     "阿芙": "afu",
+    "阿福": "afu",
     "红蔷薇": "red_rose",
+    "紅薔薇": "red_rose",
     "主角": "detective",
     "侦探": "detective",
+    "偵探": "detective",
+    "海基": "detective",
+    "雾宁": "detective",
+    "霧寧": "detective",
+    "汀思黎": "tinsley",
+    "雷可司": "rex",
+    "摩戈": "morgane",
+    "莫戈": "morgane",
+    "绊生": "bensen",
+    "絆生": "bensen",
+    "清道夫": "bensen",
+    "法索": "fasol",
+    "法索医生": "fasol",
+    "边沁": "bentham",
+    "邊沁": "bentham",
+    "劳伦": "lorin",
+    "勞倫": "lorin",
+    "咯噔队长": "captain_geddon",
+    "咯噔隊長": "captain_geddon",
+    "队长卡布姆": "captain_geddon",
+    "尔阁": "elgo",
+    "爾閣": "elgo",
+    "酒保": "elgo",
+    "梭闪": "susan",
+    "梭閃": "susan",
+    "格林": "grimm",
+    "古科": "gucia",
+    "菲斯": "feys",
+    "蓝舌": "blue_tongue",
+    "藍舌": "blue_tongue",
+    "军师": "blue_tongue",
 }
 
 
@@ -105,6 +142,126 @@ def _role_buckets(
     return buckets
 
 
+def _combo_keys_to_actions(
+    combo_keys: list[str],
+    *,
+    include_skill: bool = True,
+    include_ultimate: bool = False,
+    max_actions: int = 6,
+    comment_prefix: str = "连招",
+) -> list[RotationAction]:
+    """Translate character `combo_keys` tokens (e.g. 'e', 'lmb*3', 'heavy', 'dodge', 'q') to RotationActions."""
+    actions: list[RotationAction] = []
+    for raw in combo_keys:
+        token = raw.strip().lower()
+        if not token:
+            continue
+        repeat = 1
+        if "*" in token:
+            base, mult_str = token.split("*", 1)
+            token = base.strip()
+            try:
+                repeat = max(1, min(6, int(mult_str.strip())))
+            except ValueError:
+                repeat = 1
+
+        if token in ("e", "skill"):
+            if not include_skill:
+                continue
+            actions.append(
+                RotationAction(
+                    op="skill",
+                    repeat=repeat,
+                    wait_after_sec=0.14,
+                    comment=f"{comment_prefix}·战技",
+                )
+            )
+        elif token in ("q", "ultimate"):
+            if not include_ultimate:
+                continue
+            actions.append(
+                RotationAction(
+                    op="ultimate",
+                    repeat=1,
+                    wait_after_sec=0.25,
+                    comment=f"{comment_prefix}·绝技",
+                )
+            )
+        elif token in ("lmb", "attack", "a"):
+            actions.append(
+                RotationAction(
+                    op="attack",
+                    repeat=repeat,
+                    hold_sec=0.05,
+                    interval_sec=0.10,
+                    wait_after_sec=0.06,
+                    comment=f"{comment_prefix}·普攻×{repeat}",
+                )
+            )
+        elif token in ("heavy", "hold_lmb", "hold_e", "charge"):
+            actions.append(
+                RotationAction(
+                    op="heavy",
+                    repeat=repeat,
+                    hold_sec=0.38,
+                    wait_after_sec=0.10,
+                    comment=f"{comment_prefix}·蓄力重击",
+                )
+            )
+        elif token in ("dodge", "shift", "slide"):
+            actions.append(
+                RotationAction(
+                    op="dodge",
+                    repeat=1,
+                    wait_after_sec=0.06,
+                    comment=f"{comment_prefix}·闪避取消",
+                )
+            )
+        elif token in ("parry", "rmb", "ambush"):
+            actions.append(
+                RotationAction(
+                    op="parry",
+                    repeat=1,
+                    wait_after_sec=0.10,
+                    comment=f"{comment_prefix}·化解奇袭",
+                )
+            )
+        elif token in ("execute", "f"):
+            actions.append(
+                RotationAction(
+                    op="execute",
+                    repeat=1,
+                    wait_after_sec=0.20,
+                    comment=f"{comment_prefix}·破盾处决",
+                )
+            )
+        if len(actions) >= max_actions:
+            break
+    return actions
+
+
+def _support_setup_actions(prof: CharacterProfile | None, label: str) -> list[RotationAction]:
+    """Honor signature setup tokens (e.g. heavy charge or dodge) before support E."""
+    if prof and prof.combo_keys:
+        tokens = [t.strip().lower() for t in prof.combo_keys]
+        setup: list[RotationAction] = []
+        if tokens and tokens[0] in ("heavy", "charge"):
+            setup.append(
+                RotationAction(op="heavy", hold_sec=0.45, wait_after_sec=0.12, comment=f"{label}蓄力增伤")
+            )
+        elif tokens and tokens[0] in ("dodge", "shift"):
+            setup.append(
+                RotationAction(op="dodge", wait_after_sec=0.08, comment=f"{label}闪避触发特效")
+            )
+        elif tokens and tokens[0] in ("parry", "rmb"):
+            setup.append(
+                RotationAction(op="parry", wait_after_sec=0.10, comment=f"{label}奇袭破防")
+            )
+        setup.append(RotationAction(op="skill", wait_after_sec=0.14, comment=f"{label}战技增伤"))
+        return setup
+    return [RotationAction(op="skill", wait_after_sec=0.14, comment=f"{label}战技增伤")]
+
+
 def synthesize_team_rotation(
     members: list[str],
     repo: CombatAssetRepository,
@@ -149,8 +306,10 @@ def synthesize_team_rotation(
         (repo.get_character(c).name if repo.get_character(c) else c)
         for c in clean_members
     )
+    main_prof = repo.get_character(main_dps)
+    main_keys = list(main_prof.combo_keys) if (main_prof and main_prof.combo_keys) else []
 
-    # --- 1. Opener: lock -> sustain shield/setup -> supports buff -> sub_dps E -> main_dps E + combo ---
+    # --- 1. Opener: lock -> sustain shield/setup -> supports buff -> sub_dps E -> main_dps combo ---
     opener: list[RotationAction] = [
         RotationAction(op="lock_target", wait_after_sec=0.05, comment="开局锁敌"),
     ]
@@ -164,28 +323,49 @@ def synthesize_team_rotation(
             ]
         )
     for sup in supports:
-        opener.extend(
-            [
-                RotationAction(op="switch", target=sup, wait_after_sec=0.1, comment="切辅助位铺增益"),
-                RotationAction(op="skill", wait_after_sec=0.14, comment="辅助战技增伤"),
-                RotationAction(op="set_state", state_name="support_buff", ttl_sec=12.0),
-            ]
+        sup_prof = repo.get_character(sup)
+        opener.append(
+            RotationAction(op="switch", target=sup, wait_after_sec=0.1, comment="切辅助位铺增益")
         )
+        opener.extend(_support_setup_actions(sup_prof, "辅助"))
+        opener.append(RotationAction(op="set_state", state_name="support_buff", ttl_sec=12.0))
     for sub in [*sub_dps_list, *other_dps]:
+        sub_prof = repo.get_character(sub)
+        sub_combo = _combo_keys_to_actions(
+            list(sub_prof.combo_keys) if (sub_prof and sub_prof.combo_keys) else [],
+            include_skill=True,
+            include_ultimate=False,
+            max_actions=3,
+            comment_prefix="副C速切",
+        )
+        opener.append(
+            RotationAction(op="switch", target=sub, wait_after_sec=0.1, comment="切副C速切挂协同")
+        )
+        opener.extend(
+            sub_combo
+            or [RotationAction(op="skill", wait_after_sec=0.14, comment="副C战技")]
+        )
+        opener.append(RotationAction(op="set_state", state_name=f"sub_ready_{sub}", ttl_sec=9.0))
+
+    opener.append(
+        RotationAction(op="switch", target=main_dps, wait_after_sec=0.1, comment="切主C进爆发窗口")
+    )
+    main_opener_combo = _combo_keys_to_actions(
+        main_keys,
+        include_skill=True,
+        include_ultimate=False,
+        max_actions=4,
+        comment_prefix="主C起手",
+    )
+    if main_opener_combo:
+        opener.extend(main_opener_combo)
+    else:
         opener.extend(
             [
-                RotationAction(op="switch", target=sub, wait_after_sec=0.1, comment="切副C速切挂协同"),
-                RotationAction(op="skill", wait_after_sec=0.14, comment="副C战技"),
-                RotationAction(op="set_state", state_name=f"sub_ready_{sub}", ttl_sec=9.0),
+                RotationAction(op="skill", wait_after_sec=0.14, comment="主C核心战技"),
+                RotationAction(op="attack", repeat=3, interval_sec=0.14, wait_after_sec=0.08, comment="主C连段"),
             ]
         )
-    opener.extend(
-        [
-            RotationAction(op="switch", target=main_dps, wait_after_sec=0.1, comment="切主C进爆发窗口"),
-            RotationAction(op="skill", wait_after_sec=0.14, comment="主C核心战技"),
-            RotationAction(op="attack", repeat=3, interval_sec=0.14, wait_after_sec=0.08, comment="主C连段"),
-        ]
-    )
 
     # --- 2. Reactive interrupts: parry, execution, low HP sustain ---
     reactive_rules: list[ReactiveRule] = [
@@ -230,11 +410,18 @@ def synthesize_team_rotation(
     # --- 3. Priority Conditional Rules ---
     cond_rules: list[ConditionalRule] = []
 
-    # P95: Main DPS Ultimate burst
+    # P95: Main DPS Ultimate burst (guided by character combo_keys)
     main_ult_when = (
         RuleCondition(ultimate_ready=main_dps, state_active=["support_buff"])
         if supports
         else RuleCondition(ultimate_ready=main_dps)
+    )
+    main_ult_followup = _combo_keys_to_actions(
+        main_keys,
+        include_skill=True,
+        include_ultimate=False,
+        max_actions=3,
+        comment_prefix="绝技后衔接",
     )
     cond_rules.append(
         ConditionalRule(
@@ -245,14 +432,20 @@ def synthesize_team_rotation(
             actions=[
                 RotationAction(op="switch", target=main_dps, wait_after_sec=0.1, comment="切主C放绝技"),
                 RotationAction(op="ultimate", wait_after_sec=0.25, comment="主C绝技爆发"),
-                RotationAction(op="skill", wait_after_sec=0.14, comment="衔接核心战技"),
-                RotationAction(op="heavy", wait_after_sec=0.12, comment="重击收尾"),
+                *(
+                    main_ult_followup
+                    or [
+                        RotationAction(op="skill", wait_after_sec=0.14, comment="衔接核心战技"),
+                        RotationAction(op="heavy", wait_after_sec=0.12, comment="重击收尾"),
+                    ]
+                ),
             ],
         )
     )
 
     # P88: Refresh Support buff (E + Q if ready)
     for idx, sup in enumerate(supports):
+        sup_prof = repo.get_character(sup)
         cond_rules.append(
             ConditionalRule(
                 name=f"辅助位补增益_{idx + 1}",
@@ -261,7 +454,7 @@ def synthesize_team_rotation(
                 when=RuleCondition(state_missing=["support_buff"], skill_ready=sup),
                 actions=[
                     RotationAction(op="switch", target=sup, wait_after_sec=0.1, comment="速切辅助补增益"),
-                    RotationAction(op="skill", wait_after_sec=0.14, comment="释放辅助战技"),
+                    *_support_setup_actions(sup_prof, "辅助"),
                     RotationAction(op="set_state", state_name="support_buff", ttl_sec=12.0),
                     RotationAction(op="switch", target=main_dps, wait_after_sec=0.1, comment="切回主C"),
                 ],
@@ -330,7 +523,19 @@ def synthesize_team_rotation(
             )
         )
 
-    # P55: Main DPS Skill on cooldown
+    # P55: Main DPS Skill on cooldown (respects character combo_keys)
+    main_skill_combo = _combo_keys_to_actions(
+        main_keys,
+        include_skill=True,
+        include_ultimate=False,
+        max_actions=4,
+        comment_prefix="主C战技轴",
+    )
+    if not any(a.op == "skill" for a in main_skill_combo):
+        main_skill_combo = [
+            RotationAction(op="skill", wait_after_sec=0.14, comment="主C战技"),
+            *main_skill_combo,
+        ]
     cond_rules.append(
         ConditionalRule(
             name="主C战技输出",
@@ -339,19 +544,31 @@ def synthesize_team_rotation(
             when=RuleCondition(skill_ready=main_dps),
             actions=[
                 RotationAction(op="switch", target=main_dps, wait_after_sec=0.08, comment="确保主C驻场"),
-                RotationAction(op="skill", wait_after_sec=0.14, comment="主C战技"),
-                RotationAction(op="attack", repeat=3, interval_sec=0.13, wait_after_sec=0.08, comment="衔接普攻"),
+                *main_skill_combo,
             ],
         )
     )
 
-    # --- 4. Fallback sustained DPS loop ---
-    loop_actions: list[RotationAction] = [
-        RotationAction(op="switch", target=main_dps, wait_after_sec=0.08, comment="主C驻场"),
-        RotationAction(op="attack", repeat=4, interval_sec=0.13, wait_after_sec=0.08, comment="主C普攻四段"),
-        RotationAction(op="heavy", wait_after_sec=0.12, comment="蓄力重击"),
-        RotationAction(op="dodge", wait_after_sec=0.08, comment="闪避取消后摇"),
-    ]
+    # --- 4. Fallback sustained DPS loop (tailored to main_dps combo_keys) ---
+    sustained_combo = _combo_keys_to_actions(
+        main_keys,
+        include_skill=False,
+        include_ultimate=False,
+        max_actions=4,
+        comment_prefix="主C站场",
+    )
+    if sustained_combo:
+        loop_actions: list[RotationAction] = [
+            RotationAction(op="switch", target=main_dps, wait_after_sec=0.05, comment="主C驻场"),
+            *sustained_combo,
+        ]
+    else:
+        loop_actions = [
+            RotationAction(op="switch", target=main_dps, wait_after_sec=0.05, comment="主C驻场"),
+            RotationAction(op="attack", repeat=4, hold_sec=0.05, interval_sec=0.09, wait_after_sec=0.05, comment="主C普攻四段"),
+            RotationAction(op="heavy", hold_sec=0.35, wait_after_sec=0.08, comment="蓄力重击"),
+            RotationAction(op="dodge", wait_after_sec=0.05, comment="闪避取消后摇"),
+        ]
     if not quickswap_allies and len(clean_members) > 1:
         loop_actions.append(
             RotationAction(op="switch", target=clean_members[1], wait_after_sec=0.08)

@@ -22,6 +22,7 @@ from qfluentwidgets import (
 )
 
 from sp_assistant import __version__
+from sp_assistant.combat.loader import CombatAssetRepository
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.paths import is_frozen
 from sp_assistant.core.updater import (
@@ -31,6 +32,8 @@ from sp_assistant.core.updater import (
     is_newer_version,
     launch_self_updater_and_exit,
 )
+from sp_assistant.game.catalog import GameCatalog
+from sp_assistant.game.planner import build_stamina_plan
 from sp_assistant.gui.overlay import OverlayHUD
 from sp_assistant.gui.worker import TaskRunnerThread
 from sp_assistant.tasks.one_dragon import TASK_LABELS
@@ -218,6 +221,9 @@ class DashboardPage(ScrollArea):
             "daily_claims": self.ctx.profile.daily_claims.enabled,
         }
 
+        self.stamina_summary_label = BodyLabel("")
+        self.stamina_summary_label.setStyleSheet("color: #4A7BD0; font-size: 12px;")
+
         for task_id, label in TASK_LABELS.items():
             row = QHBoxLayout()
             cb = CheckBox(label)
@@ -227,11 +233,15 @@ class DashboardPage(ScrollArea):
             btn_single.setFixedWidth(96)
             btn_single.clicked.connect(lambda _c=False, tid=task_id: self._start_target(tid))
             row.addWidget(cb)
+            if task_id == "stamina_farm":
+                row.addSpacing(10)
+                row.addWidget(self.stamina_summary_label)
             row.addStretch(1)
             row.addWidget(btn_single)
             tasks_layout.addLayout(row)
             self._task_checks[task_id] = cb
 
+        self.refresh_stamina_summary()
         layout.addWidget(tasks_card)
 
         # Live log panel
@@ -325,6 +335,26 @@ class DashboardPage(ScrollArea):
             self._worker.request_stop()
         self._overlay.hide()
         self._overlay.close()
+
+    def refresh_stamina_summary(self) -> None:
+        """Keep Dashboard's stamina task row visibly synced with StaminaPage's active plan."""
+        try:
+            gd = self.ctx.assets_dir / "game_data"
+            plan = build_stamina_plan(
+                self.ctx.profile.stamina, GameCatalog(gd), CombatAssetRepository(gd)
+            )
+            mode_tag = "自定义" if self.ctx.profile.stamina.mode == "custom" else "培养目标"
+            if plan:
+                preview = "、".join(
+                    f"{p.domain_name}×{p.runs}({p.reward_multiplier}x)" for p in plan[:3]
+                )
+                if len(plan) > 3:
+                    preview += f" 等{len(plan)}项"
+                self.stamina_summary_label.setText(f"[{mode_tag}] {preview}")
+            else:
+                self.stamina_summary_label.setText(f"[{mode_tag}] 当前无待刷副本")
+        except Exception:
+            pass
 
     def _browse_game_exe(self) -> None:
         path, _ = QFileDialog.getOpenFileName(

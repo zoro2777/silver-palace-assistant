@@ -1,0 +1,77 @@
+character_id: bensen
+name: 绊生
+title_alias: 清道夫 · 重力破势限定副C
+tier_rating: T0.5 · 重力队专属破韧
+role: sub_dps
+combat_class: 凶手
+faction: 联合采矿业探索部
+reactor_element: gravity
+rarity: 5
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 轻击与战技交替积攒特殊反应釜能量
+heavy_attack:
+  key: lmb
+  hold_sec: 0.48
+  description: 敌人晕眩或满特殊能量时，长按普攻转化爆发并大幅强化后续绝技伤害
+skill:
+  key: e
+  cooldown_sec: 6.5
+  hold_sec: 0.08
+  description: 高效重力破势战技，高速削减首领韧性条并拉高全队破韧伤害
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 消耗特殊能量打出高倍率重力收尾绝技后速切主C
+dodge:
+  key: shift
+  cooldown_sec: 0.55
+  description: 灵巧位移贴身压制
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 0.9
+  description: 奇袭切入附带小范围聚怪与破势伤害提升
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_gravity_domain
+  - skill_domain
+  - gear_inspector_control
+  - exp_domain
+favorite_gifts:
+  - key_intel
+  - silver_pocket_watch
+  - lucky_charm
+recommended_gear_sets:
+  - 嗨，方块杰克 4件套（行装整顿 · 督察的管制）——重力战技压制毕业首选
+  - 城市的螺丝 4件套（行装整顿 · 狼王的狩猎）——泛用战技压制备选
+recommended_main_stats:
+  - 4号位：暴击率 / 暴击伤害
+  - 5号位：攻击力%
+  - 6号位：重力属性伤害加成 / 充能效率
+  - 副词条优先级：暴击率 = 暴击伤害 > 攻击力% > 充能效率
+recommended_weapons:
+  - 清道夫专属动机（版本限定 · 重力破势爆发毕业）
+  - 繁盛辉光之谜 / 隐密齿轮之谜（压制类过渡优选）
+skill_priority:
+  - 1. 战技（E 破韧压制）= 绝技（Q 强化爆发）优先升级
+  - 2. 普通攻击（LMB 含长按转化）次之
+  - 3. 奇袭入场破势加成被动务必第一时间解锁
+combo_guide: >-
+  至银日庆典「旧愿与新雪」登场的限定5星重力破势副C，与主角（侦探）堪称绝配：
+  优先通过奇袭入场触发小范围聚怪与全队破势增伤，接着打出「E → 普攻×3」积攒反应釜特殊能量；
+  敌人陷入晕眩或能量蓄满后立刻长按重击转化增伤，接 Q 收尾并秒切侦探主C打满易伤爆发窗口。
+combo_keys:
+  - e
+  - lmb*3
+  - heavy
+  - q
+recommended_teams:
+  - 低成本顶配重力队：主角（侦探）+ 绊生 + 梭闪 / 馨西亚二世 + 菲斯
+  - 双核破势队：主角（侦探）+ 绊生 + 汀思黎 + 库拉蒂
+community_notes: 侦探重力队的终极拼图，极快的破韧压制与速切爆发让免费主角队拥有直追限定顶配队的上限。
+guide_sources: 综合公测版本前瞻与社区攻略（NGA / 巴哈姆特 / 新浪游戏清道夫绊生解析）

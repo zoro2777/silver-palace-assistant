@@ -105,11 +105,12 @@ class StaminaSettings(BaseModel):
 
 class HilbertHotelSettings(BaseModel):
     enabled: bool = True
-    strategy: Literal["floor1_speedrun", "full_clear"] = "floor1_speedrun"
+    strategy: Literal["floor1_speedrun", "full_clear"] = "full_clear"
+    difficulty: Literal[1, 2, 3] = 1
     target_weekly_points: int = 3000
     max_runs: int = 3
     team_id: str = "auto"
-    preferred_catalysts: list[str] = Field(default_factory=lambda: ["暴击", "燃烧", "攻击", "反应釜"])
+    preferred_catalysts: list[str] = Field(default_factory=lambda: ["暴击", "燃烧", "攻击", "高频", "技能"])
     claim_stamina_revelation: bool = False
 
 

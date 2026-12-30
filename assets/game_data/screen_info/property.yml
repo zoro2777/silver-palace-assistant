@@ -35,7 +35,6 @@ area_list:
     calibrated: true
   - area_name: 返回主菜单
     id_mark: false
-    pc_rect: [1818, 36, 1874, 86]
-    key_shortcut: esc
+    pc_rect: [1822, 38, 1872, 86]
     goto_list: [main_menu]
     calibrated: true

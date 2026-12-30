@@ -1,46 +1,79 @@
 character_id: cinderella
 name: 厄什栗·灰姑娘
+title_alias: 灰姑娘 · 复仇赤焰
+tier_rating: T0 · 限定版本主C
 role: main_dps
 combat_class: 凶手
 faction: 雷可司
-reactor_element: silver
+reactor_element: burn
 rarity: 5
 normal_attack:
   key: lmb
   hold_sec: 0.08
-  description: 连续轻击积攒爆发与处决资源
+  description: 连续轻击积攒「复仇烈焰 / 过热值」并触发燃烧连段
 heavy_attack:
   key: lmb
   hold_sec: 0.45
-  description: 重击强化爆发收尾
+  description: 淬火形态下蓄力重击，高倍率范围斩杀收尾
 skill:
   key: e
   cooldown_sec: 6.0
   hold_sec: 0.08
-  description: 凶手核心战技输出，吃满增伤与减防后打出高额倍率
+  description: 凶手核心燃烧战技，吃满红蔷薇/二世增益后打出极高直伤倍率
 ultimate:
   key: q
   cooldown_sec: 16.0
   hold_sec: 0.08
-  description: 高倍率清场与首领爆发绝技
+  description: 进入「淬火 / 焚尽」爆发姿态，清场与首领斩杀核心
 dodge:
   key: shift
   cooldown_sec: 0.6
-  description: 滑步取消后摇并规避敌方重击
+  description: 滑步取消后摇并规避首领重击
 parry_or_ambush:
   key: rmb
   cooldown_sec: 1.0
-  description: 化解敌方闪光攻击并迅速反打
+  description: 化解敌方闪光攻击并迅速衔接战技反打
 execution:
   key: f
   cooldown_sec: 2.0
   description: 破盾处决终结技
 growth_domains:
-  - ascension_silver_domain
+  - ascension_fire_domain
   - skill_domain
+  - gear_wolf_hunt
   - exp_domain
 favorite_gifts:
   - silver_pocket_watch
   - eternal_bouquet
   - exotic_attire
-community_notes: 凶手职业战技输出核心，搭配红蔷薇暴伤减防、馨西亚二世聚怪增伤或库拉蒂护盾保护时爆发极稳。
+recommended_gear_sets:
+  - 火与炽 4件套（行装整顿 · 狼王的狩猎）——燃烧战技输出毕业首选
+  - 过渡方案：火与炽 2件 + 狩猎与被猎 2件（督察的管制）
+recommended_main_stats:
+  - 4号位（躯干）：暴击率 / 暴击伤害（双暴配平优先）
+  - 5号位（脚部）：攻击力%
+  - 6号位（容器）：燃烧属性伤害加成
+  - 副词条优先级：暴击率 = 暴击伤害 > 攻击力% > 战技/绝技充能
+recommended_weapons:
+  - 石中流火之谜（5星专属动机 · 质变首选，高额火伤与双暴）
+  - 小红帽之谜（4星高精炼过渡优选）
+skill_priority:
+  - 1. 绝技（Q）= 战技（E）优先拉满
+  - 2. 普通攻击（LMB）次之，提升淬火站场连段
+  - 3. 被动天赋务必消耗材料手动解锁后再补等级
+combo_guide: >-
+  开局先由生存位（库拉蒂/法索）开盾，再切辅助位（红蔷薇、馨西亚二世）或破韧副C（汀思黎/考狄莱）铺好全队增益与燃烧状态；
+  随后切厄什栗入场：先打 E 接普攻三段积攒「复仇烈焰」，能量满后立刻释放 Q 进入「淬火爆发态」，在姿态窗口内高频穿插 E + 普攻×3 + 蓄力重击倾泻过热值，最后借闪避取消收尾后摇。
+combo_keys:
+  - e
+  - lmb*3
+  - q
+  - e
+  - lmb*3
+  - heavy
+recommended_teams:
+  - 燃烧顶配爆发队：厄什栗·灰姑娘 + 红蔷薇 + 馨西亚二世 + 库拉蒂
+  - 双核破韧燃烧队：厄什栗·灰姑娘 + 汀思黎 / 考狄莱 + 馨西亚二世 + 法索
+  - 平民双火队：厄什栗·灰姑娘 + 阿芙 + 馨西亚二世 + 法索
+community_notes: 1.0版本限定T0火系战技主C，机制纯粹、被动全线增伤且容错极高，开荒期主C等级与动机无条件优先拉满。
+guide_sources: 综合公测社区攻略（B站 / 巴哈姆特 / GameKee / Gamerch 燃烧体系指南）

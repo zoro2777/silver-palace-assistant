@@ -1,0 +1,75 @@
+character_id: gucia
+name: 古科
+title_alias: 见习生 · 纯化增伤辅
+tier_rating: T1 · 纯化体系辅助
+role: support
+combat_class: 救星
+faction: 白银学院
+reactor_element: silver
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 基础纯化轻击
+heavy_attack:
+  key: lmb
+  hold_sec: 0.48
+  description: 长按技能/重击对目标施加纯化易伤（增加敌人受到的纯化伤害）
+skill:
+  key: e
+  cooldown_sec: 8.0
+  hold_sec: 0.18
+  description: 长按施加纯化伤害易伤并触发战场支援增益
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 为全队提供直接的伤害提升领域，稳定抬高队伍爆发上限
+dodge:
+  key: shift
+  cooldown_sec: 0.6
+  description: 位移规避伤害
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+  description: 化解应急
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_silver_domain
+  - skill_savior_domain
+  - gear_fugitive_scheme
+  - exp_domain
+favorite_gifts:
+  - bunny_milk_candy
+  - foliage_plant
+  - science_frontier_book
+recommended_gear_sets:
+  - 天生银汤匙 4件套（行装整顿 · 逃犯的计谋）——纯化战场支援毕业首选
+  - 降灵的私语 4件套（行装整顿 · 飞驰的灯影）——搭配谐振主C/汀思黎时的强力备选
+recommended_main_stats:
+  - 4号位：生命值%
+  - 5号位：生命值% / 攻击力%
+  - 6号位：绝技充能效率
+  - 副词条优先级：绝技充能效率 > 生命值% > 攻击力%
+recommended_weapons:
+  - 白雪公主之谜（4星专属动机 · 纯化增益优选）
+  - 午间梦之谜 / 无声雨之谜（泛用支援过渡）
+skill_priority:
+  - 1. 战技（E 纯化易伤）= 绝技（Q 全队直伤提升）优先升级
+  - 2. 核心增伤被动务必手动解锁
+  - 3. 普攻可不点
+combo_guide: >-
+  纯化体系专属4星增伤辅助，也能在缺馨西亚二世的二队中客串通用增伤拐：
+  切入后优先长按技能/重击触发纯化易伤，随后释放 E/Q 为全队拉满直接伤害提升与4件套特效，立即切主C（汀思黎单核队或其他主C）输出。
+combo_keys:
+  - heavy
+  - e
+  - q
+recommended_teams:
+  - 纯化压制核爆队：汀思黎 + 古科 + 馨西亚二世 / 摩戈 + 库拉蒂 / 法索
+  - 深渊二队通用拐：雷可司 / 主角（侦探）+ 劳伦 + 古科 + 法索
+community_notes: 机制简明稳定的4星纯化增伤辅助，凑齐「天生银汤匙」或「降灵的私语」4件套即可低成本上岗。
+guide_sources: 综合公测社区攻略（Gamerch / 巴哈姆特 纯化辅助评测）

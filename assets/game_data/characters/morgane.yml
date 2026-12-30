@@ -1,0 +1,74 @@
+character_id: morgane
+name: 摩戈
+title_alias: 墓守 · 谐振暴击后台拐
+tier_rating: T0.5 · 谐振队核心辅助
+role: support
+combat_class: 亡者
+faction: 守墓人
+reactor_element: corrupt
+rarity: 5
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 基础腐化攻击
+heavy_attack:
+  key: lmb
+  hold_sec: 0.42
+  description: 蓄力施加腐化异常积累
+skill:
+  key: e
+  cooldown_sec: 8.0
+  hold_sec: 0.08
+  description: 为全队赋予高额谐振暴击加成与持续腐化协同状态
+ultimate:
+  key: q
+  cooldown_sec: 16.0
+  hold_sec: 0.08
+  description: 召唤后台持续攻击领域，脱手补伤同时放大全队谐振输出
+dodge:
+  key: shift
+  cooldown_sec: 0.65
+  description: 位移规避伤害
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+  description: 化解应急
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_corrupt_domain
+  - skill_dead_domain
+  - gear_galloping_lights
+  - exp_domain
+favorite_gifts:
+  - vintage_vinyl
+  - ornamental_silver_creature
+  - foliage_plant
+recommended_gear_sets:
+  - 降灵的私语 4件套（行装整顿 · 飞驰的灯影）——谐振支援毕业首选，完美契合谐振拐定位
+  - 天生银汤匙 4件套（行装整顿 · 逃犯的计谋）——通用团队增伤备选
+recommended_main_stats:
+  - 4号位：暴击率 / 生命值%
+  - 5号位：攻击力% / 生命值%
+  - 6号位：绝技充能效率（优先保证大招脱手覆盖率）
+  - 副词条优先级：充能效率 > 暴击率 > 攻击力%
+recommended_weapons:
+  - 爱与死之谜（5星专属动机 · 谐振暴击辅助毕业）
+  - 无声雨之谜（4星泛用支援过渡）
+skill_priority:
+  - 1. 绝技（Q 后台持续输出与谐振领域）= 战技（E）优先升级
+  - 2. 核心全队谐振暴击被动务必第一时间手动解锁
+  - 3. 普攻可不点
+combo_guide: >-
+  未来潜力极高的5星谐振专辅：定位为纯粹的速切脱手拐，开局与每轮循环中切出摩戈释放 E 触发全队谐振暴击加成与「降灵的私语」4件套特效，
+  能量满后释放 Q 开启后台持续脱手攻击，随即立刻切回主C（雷可司/边沁/阿芙）享受高暴击谐振爆发。
+combo_keys:
+  - e
+  - q
+recommended_teams:
+  - 电激谐振顶配队：雷可司 + 劳伦 / 格林 + 摩戈 + 库拉蒂
+  - 凝结谐振队：边沁 + 尔阁 + 摩戈 + 法索 / 库拉蒂
+community_notes: 腐化属性5星谐振拐，兼顾高额谐振暴击加成与脱手后台伤害，是所有谐振体系队伍的核心拼图。
+guide_sources: 综合公测社区攻略（Gamerch / 巴哈姆特 / RekoWiki 辅助潜力榜）

@@ -1,45 +1,75 @@
 character_id: kaodilai
 name: 考狄莱
+title_alias: 盎世坏学生 · 燃烧战技压制
+tier_rating: T0.5 · 燃烧队破韧副C
 role: sub_dps
-combat_class: 调查员
-faction: 事务所
-reactor_element: silver
-rarity: 5
+combat_class: 亡者
+faction: 盎世冶金学校
+reactor_element: burn
+rarity: 4
 normal_attack:
   key: lmb
   hold_sec: 0.08
-  description: 连续轻击衔接协同与速切节奏
+  description: 快速近战连段，持续叠加燃烧与削韧进度
 heavy_attack:
   key: lmb
   hold_sec: 0.42
-  description: 蓄力重击触发额外破韧与追击
+  description: 蓄力重击造成高额破势与压制硬直
 skill:
   key: e
   cooldown_sec: 7.0
   hold_sec: 0.08
-  description: 速切战技挂增益/副C协同伤害，为主C创造爆发窗口
+  description: 燃烧战技压制，大幅削减首领韧性条并挂燃烧协同
 ultimate:
   key: q
   cooldown_sec: 15.0
   hold_sec: 0.08
-  description: 群体协同绝技，配合主C大招联动爆发
+  description: 爆发压制绝技，快速打空韧性为主C创造处决与易伤窗口
 dodge:
   key: shift
   cooldown_sec: 0.6
-  description: 快速位移躲避并取消后摇
+  description: 快速位移取消后摇
 parry_or_ambush:
   key: rmb
   cooldown_sec: 1.0
-  description: 化解弹反衔接反击
+  description: 化解弹反衔接削韧追击
 execution:
   key: f
   cooldown_sec: 2.0
   description: 破盾处决终结技
 growth_domains:
-  - ascension_silver_domain
-  - skill_domain
+  - ascension_fire_domain
+  - skill_dead_domain
+  - gear_wolf_hunt
   - exp_domain
 favorite_gifts:
   - silver_pocket_watch
   - vintage_vinyl
-community_notes: 常见与厄什栗、馨西亚二世、库拉蒂组成主力配队，适合速切 E/Q 协同补伤后切回主C驻场爆发。
+recommended_gear_sets:
+  - 城市的螺丝 4件套（行装整顿 · 狼王的狩猎）——战技压制/击破位毕业首选，与灰姑娘同本双刷极省体力
+  - 火与炽 4件套（行装整顿 · 狼王的狩猎）——偏重副C输出时的备选
+recommended_main_stats:
+  - 4号位：暴击率 / 暴击伤害
+  - 5号位：攻击力% / 压制破势效率
+  - 6号位：燃烧属性伤害 / 充能效率
+  - 副词条优先级：暴击率 > 暴击伤害 > 攻击力% > 充能效率
+recommended_weapons:
+  - 繁盛辉光之谜（专属动机 · 提升战技压制与破势效率）
+  - 奉承与真心（推荐启示卡 · 希尔伯特旅馆获取）
+skill_priority:
+  - 1. 战技（E）优先拉高，核心破势削韧来源
+  - 2. 绝技（Q）= 普通攻击（LMB）次之
+  - 3. 手动解锁破势相关被动天赋
+combo_guide: >-
+  作为燃烧队极易获取的4星破势压制副C（未抽红蔷薇时的首选替补），实战在反应釜能量充足或首领韧性条尚高时切入：
+  起手 E 接普攻×3 + 重击快速削韧，绝技好了直接 Q 打进虚弱/晕眩状态，立刻切主C（厄什栗或阿芙）打满易伤窗口与处决收割。
+combo_keys:
+  - e
+  - lmb*3
+  - heavy
+  - q
+recommended_teams:
+  - 厄什栗燃烧压制队：厄什栗·灰姑娘 + 考狄莱 + 馨西亚二世 + 库拉蒂
+  - 平民四星燃烧队：阿芙 + 考狄莱 + 馨西亚二世 + 法索
+community_notes: 燃烧体系高性价比4星压制副C，与厄什栗同刷「狼王的狩猎」行装本即可同时毕业，开荒体验非常丝滑。
+guide_sources: 综合公测社区攻略（GameKee / 巴哈姆特 / Gamerch 燃烧破韧攻略）

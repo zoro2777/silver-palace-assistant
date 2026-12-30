@@ -1,0 +1,74 @@
+character_id: feys
+name: 菲斯
+title_alias: 酒店接待员 · 重力护盾生存
+tier_rating: T1 · 重力队护盾奶
+role: sustain
+combat_class: 护卫
+faction: 希尔伯特旅馆
+reactor_element: gravity
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 旅馆仪仗轻击，补充少量充能
+heavy_attack:
+  key: lmb
+  hold_sec: 0.40
+  description: 防守反制重击
+skill:
+  key: e
+  cooldown_sec: 9.5
+  hold_sec: 0.08
+  description: 为全队提供稳定的重力护盾与耐久回复，防止开荒与高压本暴毙
+ultimate:
+  key: q
+  cooldown_sec: 17.0
+  hold_sec: 0.08
+  description: 群体庇护与治疗领域，保障重力队安心站场输出
+dodge:
+  key: shift
+  cooldown_sec: 0.65
+  description: 规避高伤技能
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 0.95
+  description: 护卫格挡减伤
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_gravity_domain
+  - skill_guard_domain
+  - gear_foreign_challenge
+  - exp_domain
+favorite_gifts:
+  - ornamental_silver_creature
+  - exotic_attire
+  - rare_tropical_fruit
+recommended_gear_sets:
+  - 侍从的准则 4件套（行装整顿 · 异国的挑战）——生存治疗/护盾毕业首选
+  - 医者的宣誓 4件套（行装整顿 · 骑士的决斗）——偏重回血续航的备选
+recommended_main_stats:
+  - 4号位：生命值% / 治疗加成
+  - 5号位：生命值%
+  - 6号位：绝技充能效率 / 生命值%
+  - 副词条优先级：生命值% > 绝技充能效率 > 防御力%
+recommended_weapons:
+  - 小聪明之谜（4星专属动机 · 提升护盾厚度与生存续航）
+  - 心跳率之谜 / 野家族之谜（生存过渡替代）
+skill_priority:
+  - 1. 战技（E 护盾与回复）= 绝技（Q 群体庇护）优先升级
+  - 2. 生存与减伤被动务必手动解锁
+  - 3. 普攻无需投入资源
+combo_guide: >-
+  重力体系（主角侦探 + 绊生队）的低成本优质4星盾奶生存位：
+  开局或护盾快消失时切菲斯按 E 展开重力护盾，遭遇首领全屏高伤或队伍血线告急时立刻按 Q 抬血兜底，放完即切回侦探/绊生继续输出。
+combo_keys:
+  - e
+  - q
+recommended_teams:
+  - 低成本顶配重力队：主角（侦探）+ 绊生 + 梭闪 + 菲斯
+  - 深渊二队稳健生存位：任意缺库拉蒂/法索的队伍均可编入
+community_notes: 希尔伯特旅馆接待员，集护盾与回复于一体的重力属性4星生存位，与主角侦探重力队相性极佳。
+guide_sources: 综合公测社区攻略（巴哈姆特 / Gamerch / GachaOwl 生存位指南）

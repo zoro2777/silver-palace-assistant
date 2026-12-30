@@ -1,40 +1,214 @@
-"""Task: Weekly Roguelite 'Hilbert Hotel' (待办事项·希尔伯特旅馆, weekly cap 3000)."""
+"""Task: Weekly Roguelite 'Hilbert Hotel' (待办事项·希尔伯特旅馆).
+
+Combat & Exploration mechanics specific to Hilbert Hotel:
+- You ONLY control the Lead Character (Slot 1 / 主控角色) with continuous attack pressure.
+- Slots 2, 3, and 4 are Assist Companions: pressing '2', '3', '4' triggers their assist
+  skills whenever their bottom-left energy is full (never switching control off Slot 1).
+- Navigation strictly pans camera IN PLACE first to locate & center targets/doors, NEVER
+  stepping forward blindly while rotating; supports obstacle strafing and grapple prompts.
+- Multi-door priority: (0) Boss -> (1) Shop/Event/Rest -> (2) Normal Combat -> (3) Challenge/Modifier Combat.
+- Dedicated handlers for Supply Shop rooms (heal on table -> buy affordable items -> exit to next door),
+  Random Event rooms (always pick 1st dialogue option until dialogue ends -> exit to next door),
+  and guide-backed Catalyst/Concierge/Souvenir card selection (prioritizing Slot 1 Lead).
+"""
 
 from __future__ import annotations
 
 import re
+import time
+from dataclasses import dataclass
 
-from sp_assistant.combat.engine import AutoBattleOperator
+import cv2
+import numpy as np
+import yaml
+
+from sp_assistant.combat.auto_planner import detect_live_squad, synthesize_team_rotation
+from sp_assistant.combat.engine import AutoBattleOperator, _send_win32_middle_click
 from sp_assistant.combat.loader import CombatAssetRepository
+from sp_assistant.combat.schema import TeamRotationConfig
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.operation import NodeResult, Operation, node_from, operation_node
+from sp_assistant.core.resolution import Point, Rect
+from sp_assistant.core.vision import mask_uid_region
+
+DEFAULT_LABEL_ROI = Rect(20, 10, 1915, 640)
+
+
+@dataclass
+class PortalCandidate:
+    priority: int
+    label: str
+    sweep_step: int
+    rect: Rect
 
 
 class HilbertHotelTask(Operation):
     TASK_ID = "hilbert_hotel"
     TASK_NAME = "周常·希尔伯特旅馆"
 
+    CARD_CENTERS = (Point(498, 460), Point(960, 460), Point(1424, 460))
+    CARD_RECTS = (
+        Rect(340, 220, 660, 740),
+        Rect(800, 220, 1120, 740),
+        Rect(1260, 220, 1585, 740),
+    )
+    DIFFICULTY_POINTS = {
+        1: Point(164, 983),
+        2: Point(452, 983),
+        3: Point(740, 983),
+    }
+    SQUAD_SLOT_CENTERS = (
+        Point(1490, 875),
+        Point(1608, 875),
+        Point(1708, 875),
+        Point(1808, 875),
+    )
+    # Bottom-left circular squad wheel assist energy ROIs for Slots 2, 3, 4 (1080p calibrated)
+    ASSIST_ENERGY_ROIS: dict[str, Rect] = {
+        "2": Rect(85, 815, 145, 885),
+        "3": Rect(262, 785, 322, 855),
+        "4": Rect(195, 880, 260, 945),
+    }
+    # Supply Shop shelf item card centers (Row1: 催化剂, Row2: 礼宾卡, Row3: 纪念品) at 1080p
+    SHOP_ITEM_POINTS: tuple[Point, ...] = (
+        Point(122, 265),
+        Point(296, 265),
+        Point(122, 545),
+        Point(296, 545),
+        Point(470, 545),
+        Point(122, 825),
+    )
+    SHOP_BUY_POINT = Point(1662, 989)
+    SHOP_CURRENCY_RECT = Rect(1615, 38, 1755, 84)
+    # Grapple / quick-approach prompt keywords & key ([F] 钩索 calibrated in Hilbert Hotel)
+    GRAPPLE_KEYWORDS = ("钩索", "抓取", "牵引", "飞跃")
+    GRAPPLE_KEY = "f"
+    GRAPPLE_ROI = Rect(480, 60, 1440, 340)
+
     def __init__(self, ctx: SPContext) -> None:
-        super().__init__(ctx, op_name=self.TASK_NAME, max_steps=160)
+        super().__init__(ctx, op_name=self.TASK_NAME, max_steps=260)
         self.combat_repo = CombatAssetRepository(ctx.assets_dir / "game_data")
+        self._hotel_guides = self._load_hotel_guides()
         self._runs_done: int = 0
+        self._rooms_cleared: int = 0
+        self._prepared_rotation: TeamRotationConfig | None = None
+        self._active_lead_id: str = "cinderella"
+
+    def _load_hotel_guides(self) -> dict:
+        guide_path = self.ctx.assets_dir / "game_data" / "hilbert_hotel_guides.yml"
+        if not guide_path.exists():
+            return {"universal_tier_s": [], "characters": {}}
+        try:
+            return yaml.safe_load(guide_path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            return {"universal_tier_s": [], "characters": {}}
+
+    @staticmethod
+    def classify_door_label(text: str, *, inside_shop_done: bool = False) -> int | None:
+        """Classify a floating room label into priority tier (smaller is better), or None to ignore.
+
+        Priority:
+          0: Boss door (首领)
+          1: Shop / Event / Rest doors (商店 / 事件 / 随机事件 / 奇遇 / 休息)
+          2: Normal Combat doors (普通战斗 / 战斗 without challenge modifiers)
+          3: Challenge / Special Combat events (战斗无伤 / 无伤 / 限时 / 精英战斗 / 强敌 / 挑战)
+        """
+        t = text.strip()
+        if not t:
+            return None
+        # Never treat interior heal table as a portal door
+        if any(k in t for k in ("恢复生命", "回复生命", "生命值", "回复全部")):
+            return None
+        # When already inside a supply shop room and done shopping, ignore the interior NPC label
+        if inside_shop_done and any(k in t for k in ("补给商店", "商店", "商人", "售货")):
+            return None
+
+        if "首领" in t or "BOSS" in t.upper():
+            return 0
+
+        # Priority 1: Shop / Random Event / Rest
+        if any(k in t for k in ("商店", "补给", "事件", "奇遇", "休息", "歇息", "遭遇")):
+            return 1
+
+        # Priority 3: Special/Modifier combat events (check BEFORE generic "战斗"; include truncated "战斗·困")
+        if any(k in t for k in ("无伤", "限时", "精英", "强敌", "挑战", "特殊战斗", "困难", "高危", "战斗·", "·困", "困")):
+            return 3
+
+        # Priority 2: Normal combat
+        if "战斗" in t:
+            return 2
+
+        return None
+
+    def score_card_for_lead(self, card_text: str, user_preferred: list[str]) -> int:
+        """Score a Catalyst / Concierge / Souvenir card text for the current Slot 1 Lead Character."""
+        if not card_text:
+            return 0
+        score = 0
+        chars_map: dict = self._hotel_guides.get("characters", {}) or {}
+        lead_cfg: dict = chars_map.get(self._active_lead_id, {}) or {}
+        lead_aliases: list[str] = list(lead_cfg.get("aliases", []) or [])
+        lead_keywords: list[str] = list(lead_cfg.get("preferred_keywords", []) or [])
+        universal: list[str] = list(self._hotel_guides.get("universal_tier_s", []) or [])
+
+        # Highest priority: explicitly usable by / tailored to Slot 1 Lead Character
+        lead_named = any(alias and alias in card_text for alias in lead_aliases)
+        if lead_named:
+            score += 120
+        else:
+            # Penalize cards that explicitly name another character instead of Lead
+            for cid, cinfo in chars_map.items():
+                if cid == self._active_lead_id:
+                    continue
+                other_aliases = cinfo.get("aliases", []) or []
+                if any(a and len(a) >= 2 and a in card_text for a in other_aliases):
+                    score -= 50
+                    break
+
+        for kw in lead_keywords:
+            if kw and kw in card_text:
+                score += 35
+
+        for kw in user_preferred:
+            if kw and kw in card_text:
+                score += 20
+
+        for kw in universal:
+            if kw and kw in card_text:
+                score += 15
+
+        return score
 
     def _read_weekly_points(self) -> tuple[int, int] | None:
         if self.ctx.dry_run:
             return (0, self.ctx.profile.hilbert_hotel.target_weekly_points)
         area = self.ctx.screen_registry.get_area("hilbert_hotel", "每周积分显示区")
-        hits = self.ctx.vision.ocr_rect(self.ctx.controller.capture(), area.rect)
+        hits = self.ctx.vision.ocr_rect(mask_uid_region(self.ctx.controller.capture()), area.rect)
         for text, _conf, _rect in hits:
             m = re.search(r"(\d+)\s*/\s*(\d+)", text)
             if m:
                 return int(m.group(1)), int(m.group(2))
         return None
 
-    @operation_node("进入希尔伯特旅馆页签", is_start=True)
+    @operation_node("战前识别编队并进入希尔伯特旅馆", is_start=True)
     def goto_hotel(self) -> NodeResult:
         cfg = self.ctx.profile.hilbert_hotel
         if not cfg.enabled:
             return NodeResult.skipped("希尔伯特旅馆周常未启用")
+
+        if cfg.team_id == "auto":
+            members = self.ctx.detected_squad
+            if not members:
+                members = detect_live_squad(self.ctx, self.combat_repo)
+                self.ctx.detected_squad = members
+            self._prepared_rotation = synthesize_team_rotation(members, self.combat_repo)
+        else:
+            self._prepared_rotation = self.combat_repo.get_team(cfg.team_id)
+
+        if self._prepared_rotation and self._prepared_rotation.members:
+            self._active_lead_id = self._prepared_rotation.members[0]
+            self.ctx.log(f"[旅馆] 当前主控(1号位)：{self._active_lead_id}，将按对应攻略选择催化剂")
+
         self.ctx.goto_screen("hilbert_hotel")
         pts = self._read_weekly_points()
         if pts is not None:
@@ -44,72 +218,1099 @@ class HilbertHotelTask(Operation):
                 return NodeResult.skipped(f"本周积分已满 ({cur_pts}/{cap_pts})，跳过旅馆")
         return NodeResult.ok()
 
-    @node_from("进入希尔伯特旅馆页签")
+    def _enter_hotel_lobby(self) -> bool:
+        """Click hotel card -> wait teleport to door -> press F -> wait lobby."""
+        self.ctx.click_area("hilbert_hotel", "旅馆玩法入口卡片", wait_sec=2.0)
+        if self.ctx.dry_run:
+            return True
+
+        for _ in range(15):
+            if self.ctx.should_stop():
+                return False
+            safe = mask_uid_region(self.ctx.controller.capture())
+            if self.ctx.vision.find_text(safe, Rect(950, 480, 1280, 620), "希尔伯特旅馆", lcs_threshold=0.6).found:
+                self.ctx.log("[旅馆] 已到达希尔伯特旅馆门口，按 F 进入大厅")
+                self.ctx.controller.key_press("f", hold_sec=0.08)
+                break
+            if self.ctx.vision.find_text(safe, Rect(1600, 35, 1800, 100), "规则说明", lcs_threshold=0.6).found:
+                return True
+            self.ctx.sleep(0.8)
+
+        for _ in range(12):
+            if self.ctx.should_stop():
+                return False
+            safe = mask_uid_region(self.ctx.controller.capture())
+            if self.ctx.vision.find_text(safe, Rect(1600, 35, 1800, 100), "规则说明", lcs_threshold=0.6).found:
+                return True
+            self.ctx.sleep(0.7)
+        return False
+
+    def _count_filled_owned_slots(self, safe_img: np.ndarray) -> list[int]:
+        """Inspect the 4 circular squad portraits on prep screen; return list of empty/unowned slot indices (0..3)."""
+        weak_slots: list[int] = []
+        for idx, pt in enumerate(self.SQUAD_SLOT_CENTERS):
+            patch = safe_img[pt.y - 24 : pt.y + 24, pt.x - 24 : pt.x + 24]
+            if patch.size == 0:
+                continue
+            hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+            mean_v = float(hsv[:, :, 2].mean())
+            mean_s = float(hsv[:, :, 1].mean())
+            if mean_v < 78.0 or mean_s < 32.0:
+                weak_slots.append(idx)
+        return weak_slots
+
+    def _pick_full_owned_squad(self) -> None:
+        """Ensure all 4 Hilbert Hotel squad slots are filled with owned characters (prefer keeping full 4/4)."""
+        if self.ctx.dry_run:
+            return
+        safe = mask_uid_region(self.ctx.controller.capture())
+        weak_slots = self._count_filled_owned_slots(safe)
+        if not weak_slots:
+            self.ctx.log("[旅馆] 当前出战阵容已满编 4/4（均为已拥有角色），直接沿用")
+            return
+
+        self.ctx.log(f"[旅馆] 检测到编队存在空位/未拥有角色槽位 {weak_slots}，优先寻找满编 4/4 推荐或补齐空位")
+        self.ctx.click_area("hilbert_hotel", "推荐搭档按钮", wait_sec=1.2)
+        rec_frame = mask_uid_region(self.ctx.controller.capture())
+        row_ys = (397, 549, 702)
+        portrait_xs = (694, 795, 896, 997)
+        best_row = 0
+        best_owned_cnt = -1
+        for r_idx, ry in enumerate(row_ys):
+            owned_cnt = 0
+            for px in portrait_xs:
+                patch = rec_frame[ry - 20 : ry + 20, px - 20 : px + 20]
+                if patch.size == 0:
+                    continue
+                hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+                if float(hsv[:, :, 2].mean()) >= 82.0 and float(hsv[:, :, 1].mean()) >= 34.0:
+                    owned_cnt += 1
+            if owned_cnt > best_owned_cnt:
+                best_owned_cnt = owned_cnt
+                best_row = r_idx
+
+        apply_pt = Point(1206, row_ys[best_row])
+        self.ctx.log(f"[旅馆] 选用推荐搭档第 {best_row + 1} 套（检测满编度 {best_owned_cnt}/4）")
+        self.ctx.controller.click(apply_pt)
+        self.ctx.sleep(1.2)
+
+        # If a slot is still empty/unowned after applying recommended team, open manual picker to fill it
+        safe2 = mask_uid_region(self.ctx.controller.capture())
+        still_weak = self._count_filled_owned_slots(safe2)
+        if still_weak:
+            for slot_idx in still_weak:
+                slot_pt = self.SQUAD_SLOT_CENTERS[slot_idx]
+                self.ctx.log(f"[旅馆] 槽位 {slot_idx + 1} 仍未满编，打开自选配队补入已拥有角色")
+                self.ctx.controller.click(slot_pt)
+                self.ctx.sleep(1.2)
+                f_pick = mask_uid_region(self.ctx.controller.capture())
+                # Look for preset squad button or pick an unselected owned character from left/bottom roster
+                preset = self.ctx.vision.find_text(f_pick, Rect(1200, 60, 1860, 240), "编队", lcs_threshold=0.6)
+                if preset.found and preset.center:
+                    self.ctx.controller.click(preset.center)
+                    self.ctx.sleep(0.8)
+                    f_pick = mask_uid_region(self.ctx.controller.capture())
+                else:
+                    # Scan roster cards across common left/center grid for a bright owned unselected portrait
+                    for gx in (210, 355, 500, 645, 790):
+                        for gy in (310, 520, 730):
+                            patch = f_pick[gy - 25 : gy + 25, gx - 25 : gx + 25]
+                            if patch.size == 0:
+                                continue
+                            hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+                            if float(hsv[:, :, 2].mean()) >= 85.0 and float(hsv[:, :, 1].mean()) >= 35.0:
+                                self.ctx.controller.click(Point(gx, gy))
+                                self.ctx.sleep(0.45)
+                                break
+                        else:
+                            continue
+                        break
+                f_after = mask_uid_region(self.ctx.controller.capture())
+                confirm = self.ctx.vision.find_text(f_after, Rect(1100, 900, 1880, 1040), "确认", lcs_threshold=0.6)
+                if confirm.found and confirm.center:
+                    self.ctx.controller.click(confirm.center)
+                    self.ctx.sleep(1.0)
+                else:
+                    self.ctx.controller.key_press("esc")
+                    self.ctx.sleep(1.0)
+
+    def _prepare_and_checkin(self) -> bool:
+        """From lobby -> pick tier & difficulty -> optional rewards & full 4/4 squad -> 登记入住."""
+        if self.ctx.dry_run:
+            self.ctx.click_area("hilbert_hotel", "开始或继续探索按钮", wait_sec=0.4)
+            return True
+
+        self.ctx.click_area("hilbert_hotel", "摩登时代层级入口", wait_sec=2.0)
+
+        diff = getattr(self.ctx.profile.hilbert_hotel, "difficulty", 1)
+        diff_pt = self.DIFFICULTY_POINTS.get(diff, self.DIFFICULTY_POINTS[1])
+        self.ctx.log(f"[旅馆] 选择摩登时代层级 · 难度 {diff}")
+        self.ctx.controller.click(diff_pt)
+        self.ctx.sleep(0.9)
+
+        for _ in range(5):
+            if self.ctx.should_stop():
+                return False
+            safe = mask_uid_region(self.ctx.controller.capture())
+            btn_hits = self.ctx.vision.ocr_rect(safe, Rect(1480, 940, 1820, 1030))
+            btn_txt = " ".join(t for t, _, _ in btn_hits)
+            self.ctx.log(f"[旅馆] 准备界面主按钮状态：{btn_txt!r}")
+
+            if "自选奖励" in btn_txt:
+                self.ctx.controller.click(Point(1640, 990))
+                self.ctx.sleep(1.2)
+                self.ctx.controller.click(Point(602, 455))
+                self.ctx.sleep(0.35)
+                self.ctx.controller.click(Point(720, 455))
+                self.ctx.sleep(0.35)
+                self.ctx.click_area("hilbert_hotel", "自选奖励确认按钮", wait_sec=1.2)
+                continue
+
+            if "配置阵容" in btn_txt:
+                self._pick_full_owned_squad()
+                continue
+
+            if any(k in btn_txt for k in ("登记入住", "继续", "进入", "开始")):
+                if "登记入住" in btn_txt:
+                    self._pick_full_owned_squad()
+                self.ctx.log(f"[旅馆] 点击「{btn_txt}」进入旅馆探索")
+                self.ctx.controller.click(Point(1640, 990))
+                break
+
+            self.ctx.sleep(1.0)
+
+        for _ in range(22):
+            if self.ctx.should_stop():
+                return False
+            safe = mask_uid_region(self.ctx.controller.capture())
+            top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 340)))
+            if any(k in top for k in ("催化剂", "礼宾卡", "纪念品", "进度", "与目标交互", "开启战斗", "选择一扇门")):
+                return True
+            self.ctx.sleep(0.8)
+        return False
+
+    def _is_hotel_settled(self, safe_img: np.ndarray) -> bool:
+        """Detect final victory / run-end settlement screen (退房离店 / 通关 / 住宿完成 / 住宿中止 + 退出)."""
+        top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe_img, Rect(740, 25, 1180, 140)))
+        bot = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe_img, Rect(680, 945, 1240, 1030)))
+        return any(k in top for k in ("退房离店", "住宿完成", "住宿中止", "通关", "结算", "探索结束")) or (
+            "退出" in bot and ("重新挑战" in bot or "再次" in bot)
+        )
+
+    def _handle_card_selection_screens(self, preferred_keywords: list[str]) -> int:
+        """Guide-aware Catalyst / Concierge / Souvenir card picker (prioritizing Slot 1 Lead)."""
+        if self.ctx.dry_run:
+            self.ctx.click_area("hilbert_hotel", "确认选择催化剂", wait_sec=0.3)
+            return 1
+        handled = 0
+        for _ in range(5):
+            if self.ctx.should_stop():
+                break
+            safe = mask_uid_region(self.ctx.controller.capture())
+            title_txt = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(85, 35, 340, 102)))
+            if not any(k in title_txt for k in ("催化剂", "礼宾卡", "纪念品", "选择")):
+                break
+
+            scores: list[int] = []
+            snippets: list[str] = []
+            for card_rect in self.CARD_RECTS:
+                card_txt = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, card_rect))
+                scores.append(self.score_card_for_lead(card_txt, preferred_keywords))
+                snippets.append(card_txt[:24])
+
+            # Pick highest score; if all tied / <= 0, fast-pick card 0
+            chosen_idx = int(max(range(len(scores)), key=lambda i: scores[i])) if max(scores) > 0 else 0
+            self.ctx.log(
+                f"[旅馆] 「{title_txt}」评分={scores}，选择第 {chosen_idx + 1} 张（{snippets[chosen_idx]}）"
+            )
+            self.ctx.controller.click(self.CARD_CENTERS[chosen_idx])
+            self.ctx.sleep(0.4)
+            confirm_hit = self.ctx.vision.find_text(safe, Rect(1520, 940, 1860, 1030), "确认", lcs_threshold=0.6)
+            if confirm_hit.found and confirm_hit.center:
+                self.ctx.controller.click(confirm_hit.center)
+            else:
+                self.ctx.click_area("hilbert_hotel", "确认选择催化剂", wait_sec=0.2)
+            self.ctx.sleep(1.8)
+            handled += 1
+        return handled
+
+    def _detect_ready_assist_slots(self, safe_img: np.ndarray) -> list[str]:
+        """Fast <1ms pixel check on bottom-left companion HUD icons (2/3/4) to spot full-energy glow."""
+        ready: list[str] = []
+        for key, roi in self.ASSIST_ENERGY_ROIS.items():
+            patch = safe_img[roi.y1 : roi.y2, roi.x1 : roi.x2]
+            if patch.size == 0:
+                continue
+            hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+            # Full-energy icons exhibit bright gold/cyan/white glowing borders (high V and non-zero S)
+            bright_glow = ((hsv[:, :, 2] >= 210) & (hsv[:, :, 1] >= 75)).mean()
+            if float(bright_glow) >= 0.08:
+                ready.append(key)
+        return ready
+
+    def _run_hotel_lead_combat(self, max_seconds: float = 110.0) -> str:
+        """Continuous Lead Character (Slot 1) combat + bottom-left energy-full 2/3/4 assist skills.
+
+        Eliminates multi-OCR pauses so Lead keeps attacking locked enemies non-stop.
+        """
+        if self.ctx.dry_run:
+            battle_op = AutoBattleOperator(
+                self.ctx,
+                self.combat_repo,
+                team_id=self.ctx.profile.hilbert_hotel.team_id,
+                team_override=self._prepared_rotation,
+            )
+            battle_op.simulate(max_seconds=4.0)
+            return "victory"
+
+        self.ctx.current_screen = "battle"
+        t0 = time.perf_counter()
+        last_chk = 0.0
+        last_assist_fallback = 0.0
+        last_lock = 0.0
+        misses = 0
+
+        # Lock onto nearest enemy immediately at battle start
+        _send_win32_middle_click(hold_sec=0.04)
+        self.ctx.controller.key_press("w", hold_sec=0.25)
+
+        while time.perf_counter() - t0 < max_seconds:
+            if self.ctx.should_stop():
+                return "stopped"
+            self.ctx.wait_if_paused()
+
+            now = time.perf_counter()
+
+            # 1. Ultra-lightweight victory check: ONLY 1 tiny top-left OCR every 3.2s (~0.09s)
+            if now - last_chk >= 3.2:
+                last_chk = now
+                safe = mask_uid_region(self.ctx.controller.capture())
+                # Fast <1ms bottom-left energy check -> fire ready 2/3/4 assist skills immediately!
+                for ready_key in self._detect_ready_assist_slots(safe):
+                    self.ctx.controller.key_press(ready_key, hold_sec=0.05)
+                    self.ctx.sleep(0.04)
+
+                top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 345)))
+                if any(k in top for k in ("催化剂", "礼宾卡", "纪念品", "选择一扇门", "通关", "结算")):
+                    return "victory"
+                if any(k in top for k in ("击败", "敌人", "首领", "波次", "消灭", "剩余")):
+                    misses = 0
+                else:
+                    # Only invoke full settlement check when combat objective vanished
+                    if self._is_hotel_settled(safe):
+                        return "settled"
+                    misses += 1
+                    if misses >= 2:
+                        return "victory"
+
+            # 2. Periodic re-lock (mmb) + short gap-close step (w) to stay on target
+            if now - last_lock >= 3.0:
+                last_lock = now
+                _send_win32_middle_click(hold_sec=0.04)
+                self.ctx.controller.key_press("w", hold_sec=0.18)
+
+            # 3. Fallback bottom-left 2/3/4 assist skill pulse every 4.2s (no-op if not full energy)
+            if now - last_assist_fallback >= 4.2:
+                last_assist_fallback = now
+                for assist_key in ("2", "3", "4"):
+                    if self.ctx.should_stop():
+                        return "stopped"
+                    self.ctx.controller.key_press(assist_key, hold_sec=0.04)
+                    self.ctx.sleep(0.04)
+
+            # 4. Continuous Lead Character (Slot 1) aggressive combo string (zero long pauses!)
+            self.ctx.controller.key_press("q", hold_sec=0.05)
+            self.ctx.sleep(0.04)
+            self.ctx.controller.key_press("e", hold_sec=0.05)
+            self.ctx.sleep(0.06)
+            for _ in range(6):
+                if self.ctx.should_stop():
+                    return "stopped"
+                self.ctx.controller.key_press("lmb", hold_sec=0.05)
+                self.ctx.sleep(0.07)
+            self.ctx.controller.key_press("lmb", hold_sec=0.38)  # Charged Heavy Attack
+            self.ctx.sleep(0.06)
+            for _ in range(2):
+                if self.ctx.should_stop():
+                    return "stopped"
+                self.ctx.controller.key_press("lmb", hold_sec=0.05)
+                self.ctx.sleep(0.07)
+            self.ctx.controller.key_press("rmb", hold_sec=0.05)  # Opportunistic parry / ambush
+            self.ctx.sleep(0.04)
+            self.ctx.controller.key_press("f", hold_sec=0.05)  # Opportunistic execution
+
+        return "timeout"
+
+    def _try_grapple_if_prompted(self, safe_img: np.ndarray) -> bool:
+        """If [F] 钩索 appears near top-center while moving across a room, press F to zip forward."""
+        hits = self.ctx.vision.ocr_rect(safe_img, self.GRAPPLE_ROI)
+        txt = " ".join(t for t, _, _ in hits)
+        if any(k in txt for k in self.GRAPPLE_KEYWORDS):
+            self.ctx.log(f"[旅馆] 检测到「{txt}」，按 F 触发钩锁快速接近")
+            self.ctx.controller.key_press(self.GRAPPLE_KEY, hold_sec=0.08)
+            self.ctx.sleep(1.1)
+            return True
+        return False
+
+    def _find_door_by_priority(
+        self,
+        safe_img: np.ndarray,
+        target_priority: int,
+        *,
+        inside_shop_done: bool = False,
+        roi: Rect = DEFAULT_LABEL_ROI,
+    ) -> tuple[str, Rect] | None:
+        """Find a portal door strictly matching target_priority (never confusing '战斗·困难' P3 with '战斗' P2)."""
+        hits = self.ctx.vision.ocr_rect(safe_img, roi)
+        matches: list[tuple[str, Rect]] = []
+        for txt, _c, rect in hits:
+            if rect.x2 < 340 and rect.y2 < 345:
+                continue
+            if self.classify_door_label(txt, inside_shop_done=inside_shop_done) == target_priority:
+                matches.append((txt, rect))
+        if not matches:
+            return None
+        return min(matches, key=lambda item: abs(item[1].center.x - 960))
+
+    def _center_door_in_place(
+        self,
+        target_priority: int,
+        *,
+        inside_shop_done: bool = False,
+        roi: Rect = DEFAULT_LABEL_ROI,
+        tol_px: int = 65,
+        max_turns: int = 6,
+    ) -> tuple[str, Rect] | None:
+        """Strictly rotate camera IN PLACE (ZERO forward W) until the target-priority door is centered."""
+        last_hit: tuple[str, Rect] | None = None
+        for _ in range(max_turns):
+            if self.ctx.should_stop():
+                return None
+            safe = mask_uid_region(self.ctx.controller.capture())
+            hit = self._find_door_by_priority(safe, target_priority, inside_shop_done=inside_shop_done, roi=roi)
+            if hit is None:
+                return last_hit
+            last_hit = hit
+            err_x = hit[1].center.x - 960
+            if abs(err_x) <= tol_px:
+                return hit
+            turn_dx = max(-1500, min(1500, int(err_x * 2.6)))
+            self.ctx.controller.move_mouse_relative(dx=turn_dx, dy=0, steps=6)
+            self.ctx.sleep(0.16)
+        return last_hit
+
+    def _find_matching_label(
+        self,
+        safe_img: np.ndarray,
+        keywords: tuple[str, ...],
+        roi: Rect = DEFAULT_LABEL_ROI,
+    ) -> tuple[str, Rect] | None:
+        hits = self.ctx.vision.ocr_rect(safe_img, roi)
+        for kw in keywords:
+            for txt, _c, rect in hits:
+                # Never confuse top-left HUD quest text ("与目标交互后进行随机事件") with a 3D world label
+                if rect.x2 < 360 and rect.y2 < 360:
+                    continue
+                if kw in txt:
+                    return txt, rect
+        return None
+
+    def _center_target_in_place(
+        self,
+        keywords: tuple[str, ...],
+        *,
+        roi: Rect = DEFAULT_LABEL_ROI,
+        tol_px: int = 65,
+        max_turns: int = 6,
+    ) -> tuple[str, Rect] | None:
+        """Strictly rotate camera IN PLACE (ZERO forward W) until target label is centered."""
+        last_hit: tuple[str, Rect] | None = None
+        for _ in range(max_turns):
+            if self.ctx.should_stop():
+                return None
+            safe = mask_uid_region(self.ctx.controller.capture())
+            hit = self._find_matching_label(safe, keywords, roi=roi)
+            if hit is None:
+                return last_hit
+            last_hit = hit
+            err_x = hit[1].center.x - 960
+            if abs(err_x) <= tol_px:
+                return hit
+            turn_dx = max(-1500, min(1500, int(err_x * 2.6)))
+            self.ctx.controller.move_mouse_relative(dx=turn_dx, dy=0, steps=6)
+            self.ctx.sleep(0.16)
+        return last_hit
+
+    def _scan_360_for_label_in_place(
+        self,
+        keywords: tuple[str, ...],
+        *,
+        roi: Rect = DEFAULT_LABEL_ROI,
+    ) -> tuple[str, Rect] | None:
+        """Pure in-place 360° scan for a specific room interactable label, then center IN PLACE."""
+        for sweep in range(11):
+            if self.ctx.should_stop():
+                return None
+            safe = mask_uid_region(self.ctx.controller.capture())
+            hit = self._find_matching_label(safe, keywords, roi=roi)
+            if hit is not None:
+                return self._center_target_in_place(keywords, roi=roi)
+            if sweep < 10:
+                self.ctx.controller.move_mouse_relative(dx=1850, dy=0, steps=10)
+                self.ctx.sleep(0.22)
+        return None
+
+    def _walk_to_interactable_and_press_f(
+        self,
+        label_keywords: tuple[str, ...],
+        prompt_keywords: tuple[str, ...],
+        *,
+        max_steps: int = 12,
+    ) -> bool:
+        """Pan IN PLACE to center an in-room target (heal table / shop NPC / event NPC), walk around obstacles, press F."""
+        hit = self._scan_360_for_label_in_place(label_keywords)
+        if hit is None:
+            return False
+        self.ctx.log(f"[旅馆] 原地锁定室内目标「{hit[0]}」(x={hit[1].center.x})，直线靠近交互")
+
+        stalled_steps = 0
+        last_y: int | None = None
+        strafe_dir = "a"
+        for step in range(max_steps):
+            if self.ctx.should_stop():
+                return False
+            safe = mask_uid_region(self.ctx.controller.capture())
+            prompt = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(880, 430, 1360, 660)))
+            if any(k in prompt for k in prompt_keywords):
+                self.ctx.log(f"[旅馆] 到达「{hit[0]}」旁，检测到提示「{prompt}」，按 F 交互")
+                self.ctx.controller.key_press("f", hold_sec=0.08)
+                self.ctx.sleep(1.4)
+                return True
+
+            cur = self._find_matching_label(safe, label_keywords)
+            if cur is not None:
+                if abs(cur[1].center.x - 960) > 95:
+                    self._center_target_in_place(label_keywords, tol_px=65, max_turns=4)
+                    continue
+                if last_y is not None and abs(cur[1].center.y - last_y) <= 10:
+                    stalled_steps += 1
+                else:
+                    stalled_steps = 0
+                last_y = cur[1].center.y
+                if stalled_steps >= 3:
+                    self.ctx.log(f"[旅馆] 靠近「{hit[0]}」受阻（疑似桌子），向 {strafe_dir.upper()} 绕行")
+                    self.ctx.controller.key_press("s", hold_sec=0.30)
+                    self.ctx.controller.key_press(strafe_dir, hold_sec=0.75)
+                    self.ctx.controller.key_press("w", hold_sec=0.45)
+                    strafe_dir = "d" if strafe_dir == "a" else "a"
+                    stalled_steps = 0
+                    self._center_target_in_place(label_keywords, tol_px=65, max_turns=4)
+                    continue
+                self.ctx.controller.key_press("w", hold_sec=0.42)
+                self.ctx.sleep(0.18)
+            else:
+                if step >= 2:
+                    self.ctx.controller.key_press("f", hold_sec=0.08)
+                    self.ctx.sleep(1.2)
+                    return True
+                self.ctx.controller.key_press("w", hold_sec=0.35)
+                self.ctx.sleep(0.18)
+        return False
+
+    def _read_shop_currency(self, safe_img: np.ndarray) -> int | None:
+        hits = self.ctx.vision.ocr_rect(safe_img, self.SHOP_CURRENCY_RECT)
+        for txt, _, _ in hits:
+            m = re.search(r"\d+", txt.replace(",", ""))
+            if m:
+                return int(m.group(0))
+        return None
+
+    def _handle_supply_shop_room(self, preferred_catalysts: list[str]) -> bool:
+        """Supply Shop Room flow:
+        1) Click/interact '恢复生命值' on the table to heal full HP.
+        2) Talk to Shop NPC ('补给商店') and buy the first few affordable items until unable to buy.
+        3) Exit shop UI cleanly and return True so exit door scanning ignores interior shop labels.
+        """
+        if self.ctx.dry_run:
+            return True
+
+        self.ctx.log("[旅馆] 进入「补给商店」房间：先回复全部生命，再与 NPC 对话购买补给")
+
+        # 1. Heal full HP at the table
+        healed = self._walk_to_interactable_and_press_f(
+            ("恢复生命", "回复生命", "生命值"),
+            ("恢复", "回复", "生命", "交互", "使用"),
+            max_steps=10,
+        )
+        if healed:
+            self.ctx.log("[旅馆] ✅ 已点击桌上回复全部生命，后退侧移绕开桌子前往 NPC")
+            self.ctx.controller.key_press("s", hold_sec=0.45)
+            self.ctx.controller.key_press("a", hold_sec=0.55)
+            self.ctx.sleep(0.4)
+
+        # 2. Walk to Shop NPC and open shop UI
+        opened_shop = self._walk_to_interactable_and_press_f(
+            ("补给商店", "商店", "商人"),
+            ("补给", "商店", "对话", "购买", "交互"),
+            max_steps=12,
+        )
+        if not opened_shop:
+            return True
+
+        # Advance any brief NPC greeting until shop UI opens (up to 4 taps)
+        in_shop_ui = False
+        for _ in range(5):
+            if self.ctx.should_stop():
+                return True
+            safe = mask_uid_region(self.ctx.controller.capture())
+            top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(60, 25, 420, 120)))
+            buy_btn = self.ctx.vision.find_text(safe, Rect(1520, 930, 1820, 1040), "购买", lcs_threshold=0.6)
+            if any(k in top for k in ("商店", "补给", "售货")) or buy_btn.found:
+                in_shop_ui = True
+                break
+            opts = self.ctx.vision.ocr_rect(safe, Rect(1180, 380, 1840, 800))
+            if opts:
+                opts.sort(key=lambda item: item[2].y1)
+                self.ctx.log(f"[旅馆] 商店 NPC 对话选择第 1 项「{opts[0][0]}」")
+                self.ctx.controller.click(opts[0][2].center)
+                self.ctx.sleep(1.0)
+            else:
+                self.ctx.controller.click(Point(960, 880))
+                self.ctx.sleep(0.7)
+
+        if in_shop_ui:
+            self._buy_affordable_shop_items(preferred_catalysts)
+            # Exit shop UI cleanly
+            for _ in range(3):
+                safe = mask_uid_region(self.ctx.controller.capture())
+                top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(60, 25, 420, 120)))
+                if not any(k in top for k in ("商店", "补给", "售货")):
+                    break
+                self.ctx.controller.key_press("esc", hold_sec=0.06)
+                self.ctx.sleep(1.0)
+
+        self.ctx.log("[旅馆] 补给商店流程完成，准备转向出口门进入下一房间")
+        return True
+
+    def _buy_affordable_shop_items(self, preferred_catalysts: list[str]) -> int:
+        """Buy the first few affordable items from the 1080p Supply Shop shelves, stopping when unable to buy."""
+        bought = 0
+        consecutive_fails = 0
+        for idx, pt in enumerate(self.SHOP_ITEM_POINTS):
+            if self.ctx.should_stop():
+                break
+            before_frame = mask_uid_region(self.ctx.controller.capture())
+            bal_before = self._read_shop_currency(before_frame)
+            if bal_before is not None and bal_before < 100:
+                self.ctx.log(f"[旅馆] 当前旅馆币余额 {bal_before} 较低，结束采购")
+                break
+
+            self.ctx.controller.click(pt)
+            self.ctx.sleep(0.35)
+            self.ctx.controller.click(self.SHOP_BUY_POINT)
+            self.ctx.sleep(1.15)
+
+            after = mask_uid_region(self.ctx.controller.capture())
+            # Dismiss any reward / confirmation popup if triggered
+            close_hint = self.ctx.vision.find_text(after, Rect(740, 820, 1180, 1020), "点击空白处关闭", lcs_threshold=0.6)
+            if close_hint.found:
+                self.ctx.controller.click(Point(960, 880))
+                self.ctx.sleep(0.55)
+                after = mask_uid_region(self.ctx.controller.capture())
+            else:
+                confirm_pop = self.ctx.vision.find_text(after, Rect(860, 620, 1320, 820), "确认", lcs_threshold=0.6)
+                if confirm_pop.found and confirm_pop.center:
+                    self.ctx.controller.click(confirm_pop.center)
+                    self.ctx.sleep(0.75)
+                    after = mask_uid_region(self.ctx.controller.capture())
+
+            self._handle_card_selection_screens(preferred_catalysts)
+            bal_after = self._read_shop_currency(after)
+            if bal_before is not None and bal_after is not None and bal_after < bal_before:
+                bought += 1
+                consecutive_fails = 0
+                self.ctx.log(f"[旅馆] ✅ 购入商店第 {idx + 1} 件商品（余额 {bal_before} → {bal_after}）")
+            else:
+                consecutive_fails += 1
+                if consecutive_fails >= 2:
+                    self.ctx.log(f"[旅馆] 连续 {consecutive_fails} 项无法购买（余额 {bal_after}），退出商店")
+                    break
+        return bought
+
+    def _handle_random_event_dialogue(self, preferred_catalysts: list[str]) -> bool:
+        """Advance random event dialogue, always picking the 1st dialogue option until dialogue ends."""
+        if self.ctx.dry_run:
+            return True
+        acted = False
+        for _ in range(28):
+            if self.ctx.should_stop():
+                return acted
+            safe = mask_uid_region(self.ctx.controller.capture())
+            if self._is_hotel_settled(safe):
+                return True
+
+            # Handle any Catalyst / Concierge / Souvenir popup triggered by the event
+            if self._handle_card_selection_screens(preferred_catalysts) > 0:
+                acted = True
+                continue
+
+            # Check for "点击空白处关闭" reward/souvenir toast first
+            close_hint = self.ctx.vision.find_text(safe, Rect(740, 820, 1180, 1020), "点击空白处关闭", lcs_threshold=0.6)
+            if close_hint.found:
+                self.ctx.log("[旅馆] 关闭随机事件奖励弹窗")
+                self.ctx.controller.click(Point(960, 880))
+                self.ctx.sleep(0.9)
+                acted = True
+                continue
+
+            # Check if 3D exploration HUD ("选择一扇门" / "冲刺" / "跳跃") is back -> dialogue ended!
+            top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 345)))
+            bot_right = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(1700, 900, 1915, 1065)))
+            if "选择一扇门" in top or any(k in bot_right for k in ("冲刺", "跳跃", "缓行")):
+                break
+
+            # Look for dialogue choice buttons on the right -> ALWAYS pick the FIRST (topmost) option!
+            opts = self.ctx.vision.ocr_rect(safe, Rect(1180, 380, 1840, 800))
+            valid_opts = [o for o in opts if len(o[0].strip()) >= 2]
+            if valid_opts:
+                valid_opts.sort(key=lambda item: item[2].y1)
+                first_txt, _c, first_rect = valid_opts[0]
+                self.ctx.log(f"[旅馆] 随机事件对话：选择第 1 个选项「{first_txt}」")
+                self.ctx.controller.click(first_rect.center)
+                self.ctx.sleep(1.0)
+                acted = True
+                continue
+
+            # Check narrative text box (filter out single-char HUD noise like '米')
+            narr_hits = self.ctx.vision.ocr_rect(safe, Rect(580, 825, 1360, 945))
+            meaningful_narr = [t.strip() for t, _, _ in narr_hits if len(t.strip()) >= 3]
+            if meaningful_narr:
+                self.ctx.controller.click(Point(960, 880))
+                self.ctx.sleep(0.75)
+                acted = True
+                continue
+
+            # Fallback: click once if neither HUD nor dialogue text matched yet (mid-transition)
+            self.ctx.controller.click(Point(960, 880))
+            self.ctx.sleep(0.75)
+            acted = True
+        return acted
+
+    def _enter_next_portal_door(self, *, inside_shop_done: bool = False) -> bool:
+        """Scan IN PLACE (ZERO forward W) to discover doors, pick highest priority, center IN PLACE, and walk."""
+        if self.ctx.dry_run:
+            self.ctx.click_area("hilbert_hotel", "房间节点1", wait_sec=0.3)
+            return True
+
+        before_prog = self._read_room_progress()
+        discovered: list[PortalCandidate] = []
+        current_sweep = 0
+
+        # Phase 1: Pure IN-PLACE 360° scan collecting visible portal doors (NEVER press W here!)
+        for scan_pass in range(2):
+            for sweep in range(10):
+                if self.ctx.should_stop():
+                    return False
+                current_sweep = sweep
+                safe = mask_uid_region(self.ctx.controller.capture())
+                hits = self.ctx.vision.ocr_rect(safe, DEFAULT_LABEL_ROI)
+                for txt, _c, rect in hits:
+                    if rect.x2 < 340 and rect.y2 < 345:
+                        continue
+                    prio = self.classify_door_label(txt, inside_shop_done=inside_shop_done)
+                    if prio is not None:
+                        discovered.append(PortalCandidate(priority=prio, label=txt, sweep_step=sweep, rect=rect))
+                # Boss (P0) or Shop/Event (P1) is already the top priority — stop scanning immediately!
+                if any(d.priority <= 1 for d in discovered):
+                    break
+                if sweep < 9:
+                    self.ctx.controller.move_mouse_relative(dx=1850, dy=0, steps=10)
+                    self.ctx.sleep(0.20)
+            if discovered:
+                break
+            if scan_pass == 0:
+                self.ctx.log("[旅馆] 原地 360° 未见门标签（可能贴门/贴墙），后退一步再原地重扫")
+                self.ctx.controller.key_press("s", hold_sec=0.85)
+                self.ctx.sleep(0.22)
+
+        if not discovered:
+            self.ctx.log("[旅馆] ⚠ 原地重扫仍未识别到下一扇门标签")
+            return False
+
+        # Pick best door by priority: 0 (Boss) < 1 (Shop/Event) < 2 (Normal Combat) < 3 (Challenge Combat)
+        best = min(discovered, key=lambda d: (d.priority, abs(d.rect.center.x - 960)))
+        unique_summary = ", ".join(sorted({f"{d.label}(P{d.priority})" for d in discovered}))
+        self.ctx.log(
+            f"[旅馆] 原地扫描发现门：[{unique_summary}] → 优先选择「{best.label}」(P{best.priority})"
+        )
+
+        # Phase 2: Closed-loop IN-PLACE rotation back to chosen door priority until visible & centered (ZERO W!)
+        target_prio = best.priority
+        if best.sweep_step != current_sweep:
+            delta_steps = best.sweep_step - current_sweep
+            if delta_steps > 5:
+                delta_steps -= 10
+            elif delta_steps < -5:
+                delta_steps += 10
+            step_dir = 1850 if delta_steps > 0 else -1850
+            for _ in range(10):
+                safe_chk = mask_uid_region(self.ctx.controller.capture())
+                if self._find_door_by_priority(safe_chk, target_prio, inside_shop_done=inside_shop_done) is not None:
+                    break
+                self.ctx.controller.move_mouse_relative(dx=step_dir, dy=0, steps=10)
+                self.ctx.sleep(0.18)
+
+        centered = self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=70, max_turns=7)
+        if centered is None:
+            self.ctx.log(f"[旅馆] 未能原地重新锁定「{best.label}」(P{target_prio})，取消盲走")
+            return False
+
+        self.ctx.log(f"[旅馆] 已原地对准「{centered[0]}」(P{target_prio}, x={centered[1].center.x})，开始直线前往")
+
+        # Phase 3: Walk straight (single OCR per step -> 6x faster!), re-center IN PLACE if off, strafe if blocked
+        stalled_steps = 0
+        lost_steps = 0
+        last_label_y: int | None = None
+        strafe_dir = "d"
+        used_grapple = False
+        for _ in range(20):
+            if self.ctx.should_stop():
+                return False
+            safe = mask_uid_region(self.ctx.controller.capture())
+            all_hits = self.ctx.vision.ocr_rect(safe, Rect(20, 10, 1915, 680))
+
+            # Extract top-left progress/objective, grapple prompt, interact prompt, and strict-priority door in 1 pass
+            cur_prog = ""
+            top_parts: list[str] = []
+            prompt_parts: list[str] = []
+            grapple_x: int | None = None
+            door_candidates: list[tuple[str, Rect]] = []
+            for txt, _c, rect in all_hits:
+                if rect.x1 < 380 and rect.y2 < 350:
+                    top_parts.append(txt)
+                    if rect.x1 < 170 and 125 <= rect.y1 <= 205:
+                        m = re.search(r"\d+\s*/\s*\d+", txt)
+                        if m:
+                            cur_prog = m.group(0).replace(" ", "")
+                    continue
+                if 480 <= rect.center.x <= 1440 and 60 <= rect.center.y <= 340 and any(k in txt for k in self.GRAPPLE_KEYWORDS):
+                    grapple_x = rect.center.x
+                if 840 <= rect.center.x <= 1380 and 420 <= rect.center.y <= 670:
+                    prompt_parts.append(txt)
+                if rect.y2 <= 640 and self.classify_door_label(txt, inside_shop_done=inside_shop_done) == target_prio:
+                    door_candidates.append((txt, rect))
+
+            cur_hit = min(door_candidates, key=lambda item: abs(item[1].center.x - 960)) if door_candidates else None
+
+            if cur_prog and before_prog and cur_prog != before_prog:
+                self.ctx.log(f"[旅馆] 已穿门进入下一房间：{before_prog} → {cur_prog}")
+                return True
+
+            top_txt = " ".join(top_parts)
+            if any(k in top_txt for k in ("开启战斗", "与目标交互", "催化剂", "礼宾卡", "纪念品", "击败所有")):
+                return True
+
+            # Only trigger [F] 钩索 if grapple is aligned toward the visible door (never grapple away into a pillar!)
+            if (
+                grapple_x is not None
+                and not used_grapple
+                and cur_hit is not None
+                and abs(grapple_x - cur_hit[1].center.x) <= 420
+                and cur_hit[1].center.y >= 170
+            ):
+                self.ctx.log("[旅馆] 检测到「F 钩索」且方向与目标门一致，触发钩锁快速接近")
+                self.ctx.controller.key_press(self.GRAPPLE_KEY, hold_sec=0.08)
+                self.ctx.sleep(1.1)
+                used_grapple = True
+                self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=70, max_turns=5)
+                continue
+
+            prompt_txt = " ".join(prompt_parts)
+            if any(k in prompt_txt for k in ("进入", "开启", "前往", "开门")) and "激励" not in prompt_txt:
+                self.ctx.controller.key_press("f", hold_sec=0.08)
+                self.ctx.sleep(1.6)
+                return True
+
+            if cur_hit is not None:
+                lost_steps = 0
+                err_x = cur_hit[1].center.x - 960
+                if abs(err_x) > 105:
+                    self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=70, max_turns=5)
+                    continue
+                if last_label_y is not None and abs(cur_hit[1].center.y - last_label_y) <= 10:
+                    stalled_steps += 1
+                else:
+                    stalled_steps = 0
+                last_label_y = cur_hit[1].center.y
+
+                if stalled_steps >= 4:
+                    self.ctx.log(f"[旅馆] 前进受阻（疑似障碍/宝箱），向 {strafe_dir.upper()} 侧移绕行后重新对准")
+                    self.ctx.controller.key_press(strafe_dir, hold_sec=0.70)
+                    self.ctx.sleep(0.15)
+                    self.ctx.controller.key_press("w", hold_sec=0.45)
+                    self.ctx.sleep(0.15)
+                    strafe_dir = "a" if strafe_dir == "d" else "d"
+                    stalled_steps = 0
+                    self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=70, max_turns=5)
+                    continue
+            else:
+                lost_steps += 1
+                max_lost = 7 if (last_label_y is not None and last_label_y <= 220) else 4
+                if lost_steps == 5 and max_lost == 7:
+                    self.ctx.controller.key_press(strafe_dir, hold_sec=0.35)
+                    strafe_dir = "a" if strafe_dir == "d" else "d"
+                if lost_steps >= max_lost:
+                    # Might be blocked behind a pillar/wall: sidestep out into the open, then re-acquire IN PLACE
+                    self.ctx.log(f"[旅馆] 目标门短暂离开视野（疑似柱子遮挡），向 {strafe_dir.upper()} 侧移后原地重瞄")
+                    self.ctx.controller.key_press(strafe_dir, hold_sec=0.85)
+                    self.ctx.sleep(0.15)
+                    strafe_dir = "a" if strafe_dir == "d" else "d"
+                    re_hit = self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=70, max_turns=5)
+                    if re_hit is None:
+                        return False
+                    lost_steps = 0
+                    continue
+
+            self.ctx.controller.key_press("w", hold_sec=0.60)
+            self.ctx.sleep(0.18)
+        return False
+
+    def _read_room_progress(self) -> str:
+        safe = mask_uid_region(self.ctx.controller.capture())
+        hits = self.ctx.vision.ocr_rect(safe, Rect(40, 135, 160, 200))
+        for txt, _, _ in hits:
+            m = re.search(r"\d+\s*/\s*\d+", txt)
+            if m:
+                return m.group(0).replace(" ", "")
+        return ""
+
+    def _clear_single_room(self, preferred_catalysts: list[str]) -> tuple[str, bool]:
+        """Handle one room: cards -> shop/event/combat -> post-room cards.
+
+        Returns (outcome, inside_shop_done) where outcome is 'cleared' | 'settled' | 'stopped'.
+        """
+        if self.ctx.dry_run:
+            self._run_hotel_lead_combat(max_seconds=4.0)
+            self._handle_card_selection_screens(preferred_catalysts)
+            self._rooms_cleared += 1
+            return "cleared", False
+
+        self._handle_card_selection_screens(preferred_catalysts)
+
+        safe0 = mask_uid_region(self.ctx.controller.capture())
+        if self._is_hotel_settled(safe0):
+            return "settled", False
+
+        # Detect if this room is a Supply Shop room (恢复生命值 / 补给商店 visible anywhere across full width)
+        top0 = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe0, Rect(40, 35, 380, 345)))
+        room_labels = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe0, DEFAULT_LABEL_ROI))
+        if "恢复生命" in room_labels or "回复生命" in room_labels or "补给商店" in room_labels:
+            self._handle_supply_shop_room(preferred_catalysts)
+            self._rooms_cleared += 1
+            return "cleared", True
+
+        # Detect if this room is a Random Event room ("与目标交互后进行随机事件")
+        # IMPORTANT: Do NOT misclassify "与目标交互开启战斗/首领" (e.g. 12/12 Boss room) as a Random Event!
+        if "随机事件" in top0 or ("与目标交互" in top0 and "战斗" not in top0 and "首领" not in top0):
+            self.ctx.log("[旅馆] 识别为「随机事件」房间：原地寻找事件目标并交互对话（默认选第 1 项）")
+            interacted = self._walk_to_interactable_and_press_f(
+                ("随机事件", "事件"),
+                ("对话", "查看", "调查", "交互", "接听", "事件", "开启", "触碰", "探索", "交谈", "检查", "打开", "F"),
+                max_steps=12,
+            )
+            if interacted:
+                self._handle_random_event_dialogue(preferred_catalysts)
+            self._rooms_cleared += 1
+            safe_ev_end = mask_uid_region(self.ctx.controller.capture())
+            return ("settled" if self._is_hotel_settled(safe_ev_end) else "cleared"), False
+
+        # Detect Boss / Combat start pillar ("与目标交互开启战斗" / "首领战斗") -> locate IN PLACE, press F, fight!
+        if "首领" in room_labels or "开启战斗" in room_labels or ("与目标交互" in top0 and ("战斗" in top0 or "首领" in top0)):
+            self.ctx.log("[旅馆] 识别为首领/战斗开启房间：原地锁定开启战斗目标并触发战斗")
+            started = self._walk_to_interactable_and_press_f(
+                ("首领战斗", "开启战斗", "首领"),
+                ("开启战斗", "挑战", "首领", "战斗", "F"),
+                max_steps=12,
+            )
+            if started:
+                self.ctx.sleep(1.8)
+                status = self._run_hotel_lead_combat(max_seconds=160.0)
+                if status == "settled":
+                    self._rooms_cleared += 1
+                    return "settled", False
+                if status == "stopped":
+                    return "stopped", False
+                self.ctx.sleep(2.2)
+                self._handle_card_selection_screens(preferred_catalysts)
+                self._rooms_cleared += 1
+                safe_boss_end = mask_uid_region(self.ctx.controller.capture())
+                return ("settled" if self._is_hotel_settled(safe_boss_end) else "cleared"), False
+
+        # Walk toward room center / interactable until 开启战斗 / 对话 / 交互 / 商店 / 选择一扇门
+        need_combat = False
+        inside_shop_done = False
+        for _ in range(7):
+            if self.ctx.should_stop():
+                return "stopped", inside_shop_done
+            safe = mask_uid_region(self.ctx.controller.capture())
+            if self._is_hotel_settled(safe):
+                return "settled", inside_shop_done
+            if self._handle_card_selection_screens(preferred_catalysts) > 0:
+                continue
+
+            # Re-check if supply shop labels entered view after stepping in
+            mid_labels = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(120, 60, 1800, 560)))
+            if not inside_shop_done and ("恢复生命" in mid_labels or "回复生命" in mid_labels):
+                self._handle_supply_shop_room(preferred_catalysts)
+                inside_shop_done = True
+                break
+
+            prompt = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(880, 430, 1360, 660)))
+            top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 345)))
+
+            if "选择一扇门" in top:
+                self._rooms_cleared += 1
+                return "cleared", inside_shop_done
+            if any(k in top for k in ("击败", "敌人", "首领")):
+                need_combat = True
+                break
+            if any(k in prompt for k in ("开启战斗", "挑战")):
+                self.ctx.log(f"[旅馆] 触发房间战斗「{prompt}」(F)")
+                self.ctx.controller.key_press("f", hold_sec=0.08)
+                self.ctx.sleep(2.0)
+                need_combat = True
+                break
+            if any(k in prompt for k in ("对话", "事件", "交互", "查看", "触碰", "交谈")):
+                self.ctx.log(f"[旅馆] 触发随机事件/对话「{prompt}」(F)")
+                self.ctx.controller.key_press("f", hold_sec=0.08)
+                self.ctx.sleep(1.4)
+                self._handle_random_event_dialogue(preferred_catalysts)
+                continue
+            if self._try_grapple_if_prompted(safe):
+                continue
+
+            self.ctx.controller.key_press("w", hold_sec=0.45)
+            self.ctx.sleep(0.22)
+
+        if need_combat:
+            status = self._run_hotel_lead_combat(max_seconds=120.0)
+            if status == "settled":
+                self._rooms_cleared += 1
+                return "settled", inside_shop_done
+            if status == "stopped":
+                return "stopped", inside_shop_done
+            self.ctx.sleep(1.8)
+            self._handle_card_selection_screens(preferred_catalysts)
+
+        self._rooms_cleared += 1
+        safe_end = mask_uid_region(self.ctx.controller.capture())
+        return ("settled" if self._is_hotel_settled(safe_end) else "cleared"), inside_shop_done
+
+    def _finish_settlement_screen(self) -> None:
+        if self.ctx.dry_run:
+            return
+        for _ in range(5):
+            safe_s = mask_uid_region(self.ctx.controller.capture())
+            exit_hit = self.ctx.vision.find_text(safe_s, Rect(680, 945, 920, 1030), "退出", lcs_threshold=0.7)
+            if exit_hit.found and exit_hit.center:
+                self.ctx.log("[旅馆] 在结算界面点击「退出」返回大厅")
+                self.ctx.controller.click(exit_hit.center)
+                self.ctx.sleep(5.5)
+                return
+            self.ctx.sleep(1.0)
+
+    @node_from("战前识别编队并进入希尔伯特旅馆")
     @operation_node("执行旅馆周常轮次")
     def run_hotel_cycles(self) -> NodeResult:
         cfg = self.ctx.profile.hilbert_hotel
-        battle_op = AutoBattleOperator(self.ctx, self.combat_repo, team_id=cfg.team_id)
-        rooms_per_run = 3 if cfg.strategy == "floor1_speedrun" else 8
+        rooms_per_run = 3 if cfg.strategy == "floor1_speedrun" else 24
 
         self.ctx.log(
-            f"[旅馆] 策略={cfg.strategy}，最多执行 {cfg.max_runs} 轮（每轮约 {rooms_per_run} 间房），配队={cfg.team_id}"
+            f"[旅馆] 策略={cfg.strategy}，难度={getattr(cfg, 'difficulty', 1)}，"
+            f"最多 {cfg.max_runs} 轮（单主控持续连招 + 2/3/4 满能量协战技）"
         )
-        self.ctx.click_area("hilbert_hotel", "旅馆玩法入口卡片", wait_sec=1.5)
+
+        if not self._enter_hotel_lobby():
+            return NodeResult.fail("未能进入希尔伯特旅馆大厅")
 
         for run_idx in range(1, cfg.max_runs + 1):
             if self.ctx.should_stop():
                 break
             self.ctx.log(f"[旅馆] 第 {run_idx}/{cfg.max_runs} 轮入住开始")
-            self.ctx.click_area("hilbert_hotel", "开始或继续探索按钮", wait_sec=0.6)
-            self.ctx.click_area("hilbert_hotel", "编队确认出发按钮", wait_sec=0.8)
+            if not self._prepare_and_checkin():
+                self.ctx.log("[旅馆] 入住流程未就绪，中止本轮")
+                break
+
+            self._handle_card_selection_screens(cfg.preferred_catalysts)
+            settled = False
 
             for room_idx in range(1, rooms_per_run + 1):
                 if self.ctx.should_stop():
                     break
-                self.ctx.log(f"[旅馆] 清理第 {room_idx}/{rooms_per_run} 房间")
-                self.ctx.click_area("hilbert_hotel", "房间节点1", wait_sec=0.5)
-                if self.ctx.dry_run:
-                    battle_op.simulate(max_seconds=4.0)
-                else:
-                    def _is_room_clear() -> bool:
-                        area = self.ctx.screen_registry.get_area("hilbert_hotel", "确认选择催化剂")
-                        res = self.ctx.vision.find_text(self.ctx.controller.capture(), area.rect, area.text)
-                        return res.found
+                prog = self._read_room_progress() if not self.ctx.dry_run else f"{room_idx}/12"
+                self.ctx.log(f"[旅馆] 清理第 {room_idx} 间房（进度 {prog or '?'}）")
+                outcome, inside_shop_done = self._clear_single_room(cfg.preferred_catalysts)
+                if outcome == "settled":
+                    self.ctx.log("[旅馆] ✅ 检测到旅馆通关/结算界面！")
+                    settled = True
+                    break
+                if outcome == "stopped":
+                    break
 
-                    battle_op.run_live(max_seconds=90.0, is_victory_fn=_is_room_clear)
+                if room_idx < rooms_per_run and not self.ctx.should_stop():
+                    moved = self._enter_next_portal_door(inside_shop_done=inside_shop_done)
+                    if not moved and not self.ctx.dry_run:
+                        if self._is_hotel_settled(mask_uid_region(self.ctx.controller.capture())):
+                            settled = True
+                            break
 
-                self._pick_preferred_catalyst(cfg.preferred_catalysts)
-                self.ctx.click_area("hilbert_hotel", "确认选择催化剂", wait_sec=0.5)
+            if settled:
+                self._finish_settlement_screen()
+            elif cfg.strategy == "floor1_speedrun":
+                self.ctx.log("[旅馆] 已完成速刷轮次，按 Esc 执行结算退房")
+                if not self.ctx.dry_run:
+                    self.ctx.controller.key_press("esc")
+                    self.ctx.sleep(1.2)
+                self.ctx.click_area("hilbert_hotel", "快速结算退房按钮", wait_sec=1.5)
+                if not self.ctx.dry_run:
+                    safe = mask_uid_region(self.ctx.controller.capture())
+                    confirm_hit = self.ctx.vision.find_text(safe, Rect(950, 700, 1280, 815), "确认", lcs_threshold=0.7)
+                    if confirm_hit.found and confirm_hit.center:
+                        self.ctx.controller.click(confirm_hit.center)
+                    else:
+                        self.ctx.controller.click(Point(1132, 763))
+                    self.ctx.sleep(4.0)
+                    self._finish_settlement_screen()
 
-            if cfg.strategy == "floor1_speedrun":
-                self.ctx.log("[旅馆] 第一层通关完成，执行快速结算退出以刷取周常积分与会员印章")
-                self.ctx.click_area("hilbert_hotel", "快速结算退房按钮", wait_sec=0.6)
             self._runs_done += 1
 
-        return NodeResult.ok(runs_done=self._runs_done, strategy=cfg.strategy)
-
-    def _pick_preferred_catalyst(self, keywords: list[str]) -> None:
-        if self.ctx.dry_run:
-            return
-        area = self.ctx.screen_registry.get_area("hilbert_hotel", "祝福催化剂选项区")
-        frame = self.ctx.controller.capture()
-        for kw in keywords:
-            hit = self.ctx.vision.find_text(frame, area.rect, kw, lcs_threshold=0.5)
-            if hit.found and hit.center:
-                self.ctx.log(f"[旅馆] 命中偏好催化剂关键词：{kw}")
-                self.ctx.controller.click(hit.center)
-                self.ctx.sleep(0.25)
-                return
-        self.ctx.controller.click(area.rect.center)
-        self.ctx.sleep(0.25)
+        return NodeResult.ok(runs_done=self._runs_done, rooms_cleared=self._rooms_cleared, strategy=cfg.strategy)
 
     @node_from("执行旅馆周常轮次")
     @operation_node("领取旅馆周常积分奖励")
     def claim_weekly_points(self) -> NodeResult:
-        self.ctx.log("[旅馆] 点击积分兑换入口核对周常积分奖励")
-        self.ctx.click_area("hilbert_hotel", "积分兑换入口", wait_sec=0.6)
+        self.ctx.log("[旅馆] 核对并领取旅馆每周报酬/积分奖励")
+        if self.ctx.dry_run:
+            self.ctx.click_area("hilbert_hotel", "积分兑换入口", wait_sec=0.4)
+        else:
+            for _ in range(8):
+                safe = mask_uid_region(self.ctx.controller.capture())
+                if self.ctx.vision.find_text(safe, Rect(50, 270, 220, 380), "每周报酬", lcs_threshold=0.6).found:
+                    self.ctx.click_area("hilbert_hotel", "旅馆大厅每周报酬入口", wait_sec=1.2)
+                    self.ctx.controller.key_press("esc")
+                    self.ctx.sleep(1.0)
+                    break
+                self.ctx.sleep(1.0)
+            for _ in range(4):
+                scr, _ = self.ctx.screen_registry.detect_screen(self.ctx.controller.capture(), self.ctx.vision)
+                if scr == "main_menu":
+                    self.ctx.current_screen = "main_menu"
+                    break
+                self.ctx.controller.key_press("esc")
+                self.ctx.sleep(1.8)
         self.ctx.goto_screen("main_menu")
         return NodeResult.ok(
-            f"希尔伯特旅馆完成 {self._runs_done} 轮",
+            f"希尔伯特旅馆完成 {self._runs_done} 轮（共清理 {self._rooms_cleared} 间房）",
             runs_done=self._runs_done,
+            rooms_cleared=self._rooms_cleared,
         )

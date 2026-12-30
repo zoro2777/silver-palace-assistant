@@ -1,5 +1,7 @@
 character_id: kulaidi
 name: 库拉蒂
+title_alias: 潮汐女骑士 · 护盾充能核心
+tier_rating: T0.5 · 顶级护盾充能生存
 role: sustain
 combat_class: 护卫
 faction: 潮汐骑士团
@@ -8,37 +10,67 @@ rarity: 5
 normal_attack:
   key: lmb
   hold_sec: 0.08
-  description: 骑士团战戟连击
+  description: 阔剑与纹章盾连击，补充少量能量与失衡值
 heavy_attack:
   key: lmb
   hold_sec: 0.42
-  description: 盾击压制与失衡积累
+  description: 挺盾冲锋压制，具备优秀霸体与削韧能力
 skill:
   key: e
   cooldown_sec: 10.0
   hold_sec: 0.08
-  description: 潮汐护盾与霸体减伤，保障主C站场安全输出
+  description: 展开高额潮汐护盾并赋予全队抗打断，保障主C无脑站场输出
 ultimate:
   key: q
   cooldown_sec: 18.0
   hold_sec: 0.08
-  description: 潮汐骑士团庇护领域，危急时全队减伤抬血
+  description: 潮汐庇护领域：抬升队伍容错并赋予受盾队友伤害加深与下一次绝技急速充能
 dodge:
   key: shift
   cooldown_sec: 0.65
+  description: 稳健位移规避高伤机制
 parry_or_ambush:
   key: rmb
   cooldown_sec: 0.9
-  description: 护卫格挡反击，容错率高
+  description: 护卫格挡反击，判定宽容度高
 execution:
   key: f
   cooldown_sec: 2.0
+  description: 破盾处决终结技
 growth_domains:
   - ascension_condense_domain
   - skill_guard_domain
+  - gear_foreign_challenge
   - exp_domain
 favorite_gifts:
   - mini_training_kit
   - rare_tropical_fruit
   - mechanical_cat_plush
-community_notes: 潮汐骑士团护卫，提供高额护盾、抗打断与紧急庇护，是厄什栗·灰姑娘稳健爆发队的最佳生存搭档。
+recommended_gear_sets:
+  - 街头泥土联盟 4件套（行装整顿 · 异国的挑战）——凝结生存毕业首选，提升生命值与绝技准备效率
+  - 侍从的准则 4件套（行装整顿 · 异国的挑战）——泛用生存治疗/护盾备选
+recommended_main_stats:
+  - 4号位：生命值% / 防御力%
+  - 5号位：生命值%
+  - 6号位：绝技准备效率（充能）/ 生命值%
+  - 副词条优先级：生命值% > 绝技准备效率 > 防御力%
+recommended_weapons:
+  - 骑士精神之谜（5星专属动机 · 首选）
+  - 野家族之谜（高性价比替代动机）
+  - 再见，骑士时代（推荐启示卡）
+skill_priority:
+  - 1. 战技（E 护盾厚度）= 绝技（Q 充能与增伤庇护）优先升级
+  - 2. 核心被动「+45% 绝技准备效率」务必第一时间手动解锁
+  - 3. 普攻仅作过渡，前期不需投入过多材料
+combo_guide: >-
+  开局优先切库拉蒂施放 E 展开护盾与抗打断，随后直接下场让辅助与主C输出；
+  当护盾临近消失、队伍血线受压或主C需要加速大招循环时，切库拉蒂 E + Q 刷新护盾并触发大招伤害加深与充能回流，立即切回主C打爆发。
+combo_keys:
+  - e
+  - lmb*2
+  - q
+recommended_teams:
+  - 厄什栗燃烧顶配队：厄什栗·灰姑娘 + 红蔷薇 + 馨西亚二世 + 库拉蒂
+  - 稳健高压攻坚队：主角（侦探）/ 雷可司 + 汀思黎 + 馨西亚二世 + 库拉蒂
+community_notes: 集高额护盾、抗打断、45%绝技充能效率与伤害加深于一体的五星顶级生存位，高压副本与深渊容错极高。
+guide_sources: 综合公测社区攻略（B站 / 巴哈姆特 / Gamerch 生存位评测）

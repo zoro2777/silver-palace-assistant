@@ -92,6 +92,27 @@ def test_auto_squad_synthesis_and_simulation():
     assert resolve_character_id_from_text("考狄莱", repo) == "kaodilai"
     assert resolve_character_id_from_text("馨西亚二世", repo) == "cynthia_ii"
     assert resolve_character_id_from_text("库拉蒂", repo) == "kulaidi"
+    assert resolve_character_id_from_text("汀思黎", repo) == "tinsley"
+    assert resolve_character_id_from_text("雷可司", repo) == "rex"
+    assert resolve_character_id_from_text("法索医生", repo) == "fasol"
+    assert resolve_character_id_from_text("清道夫", repo) == "bensen"
+    assert resolve_character_id_from_text("蓝舌", repo) == "blue_tongue"
+
+    # Combo-key-aware synthesis: Afu slide-cancel (dodge) vs Detective gravity heavy burst
+    rot_afu = synthesize_team_rotation(
+        ["afu", "kaodilai", "cynthia_ii", "fasol"],
+        repo,
+        prefer_community_match=False,
+    )
+    assert any(a.op == "dodge" for a in rot_afu.loop)
+
+    rot_det = synthesize_team_rotation(
+        ["detective", "tinsley", "susan", "fasol"],
+        repo,
+        prefer_community_match=False,
+    )
+    assert any(a.op == "heavy" for a in rot_det.loop)
+    assert any(a.op == "heavy" for a in rot_det.opener)
 
     squad = ["cinderella", "kaodilai", "cynthia_ii", "kulaidi"]
     rot = synthesize_team_rotation(squad, repo)

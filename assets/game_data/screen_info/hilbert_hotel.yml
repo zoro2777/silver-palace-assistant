@@ -31,10 +31,70 @@ area_list:
     text: 希尔伯特旅馆
     key_shortcut: f
     calibrated: true
-  - area_name: 每周报酬功绩进度区
+  - area_name: 旅馆大厅每周报酬入口
     id_mark: false
-    pc_rect: [1545, 735, 1775, 840]
-    text: 功绩进度
+    pc_rect: [65, 285, 195, 365]
+    text: 每周报酬
+    calibrated: true
+  - area_name: 摩登时代层级入口
+    id_mark: false
+    pc_rect: [1645, 780, 1860, 835]
+    text: 摩登时代层级
+    calibrated: true
+  - area_name: 推荐搭档按钮
+    id_mark: false
+    pc_rect: [1725, 790, 1845, 835]
+    text: 推荐搭档
+    calibrated: true
+  - area_name: 推荐搭档首个应用按钮
+    id_mark: false
+    pc_rect: [1160, 372, 1255, 422]
+    text: 应用
+    calibrated: true
+  - area_name: 自选奖励确认按钮
+    id_mark: false
+    pc_rect: [1045, 735, 1220, 790]
+    text: 确认
+    calibrated: true
+  - area_name: 开始或继续探索按钮
+    id_mark: false
+    pc_rect: [1520, 962, 1765, 1018]
+    text: 登记入住
+    calibrated: true
+  - area_name: 编队确认出发按钮
+    id_mark: false
+    pc_rect: [1520, 962, 1765, 1018]
+    text: 登记入住
+    calibrated: true
+  - area_name: 房间节点1
+    id_mark: false
+    pc_rect: [780, 90, 1140, 360]
+    text: 战斗
+    calibrated: true
+  - area_name: 祝福催化剂选项区
+    id_mark: false
+    pc_rect: [330, 210, 1600, 750]
+    text: ""
+    calibrated: true
+  - area_name: 确认选择催化剂
+    id_mark: false
+    pc_rect: [1620, 960, 1815, 1018]
+    text: 确认
+    calibrated: true
+  - area_name: 暂停保留进度按钮
+    id_mark: false
+    pc_rect: [85, 865, 290, 925]
+    text: 保留进度
+    calibrated: true
+  - area_name: 快速结算退房按钮
+    id_mark: false
+    pc_rect: [85, 955, 290, 1018]
+    text: 退出战斗
+    calibrated: true
+  - area_name: 结算界面退出按钮
+    id_mark: false
+    pc_rect: [725, 960, 865, 1020]
+    text: 退出
     calibrated: true
   - area_name: 积分兑换入口
     id_mark: false
@@ -53,36 +113,6 @@ area_list:
     text: 历练
     goto_list: [stamina_domains]
     calibrated: true
-  - area_name: 开始或继续探索按钮
-    id_mark: false
-    pc_rect: [1500, 920, 1840, 1015]
-    text: 开始
-    calibrated: false
-  - area_name: 编队确认出发按钮
-    id_mark: false
-    pc_rect: [1500, 920, 1840, 1015]
-    text: 出发
-    calibrated: false
-  - area_name: 房间节点1
-    id_mark: false
-    pc_rect: [520, 420, 760, 660]
-    text: ""
-    calibrated: false
-  - area_name: 祝福催化剂选项区
-    id_mark: false
-    pc_rect: [260, 260, 1660, 780]
-    text: ""
-    calibrated: false
-  - area_name: 确认选择催化剂
-    id_mark: false
-    pc_rect: [810, 860, 1110, 950]
-    text: 确认
-    calibrated: false
-  - area_name: 快速结算退房按钮
-    id_mark: false
-    pc_rect: [1520, 800, 1840, 890]
-    text: 结算
-    calibrated: false
   - area_name: 返回主菜单
     id_mark: false
     pc_rect: [1818, 36, 1874, 86]

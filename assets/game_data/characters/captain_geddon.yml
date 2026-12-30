@@ -1,0 +1,76 @@
+character_id: captain_geddon
+name: 咯噔队长
+title_alias: 修理工 · 辐射眩晕击破
+tier_rating: T1 · 泛用压制击破位
+role: sub_dps
+combat_class: 救星
+faction: 白银工坊
+reactor_element: radiation
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 重型扳手与蒸汽器械连击，积攒高额失衡值
+heavy_attack:
+  key: lmb
+  hold_sec: 0.48
+  description: 重锤破防蓄力攻击，强力打断敌人架势
+skill:
+  key: e
+  cooldown_sec: 7.0
+  hold_sec: 0.08
+  description: 蒸汽爆破压制，高额晕眩击破并制造控制硬直
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 大范围辐射震荡爆发，快速破盾创造安全输出环境
+dodge:
+  key: shift
+  cooldown_sec: 0.65
+  description: 位移调整身位
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+  description: 化解重击并反手破防
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_radiation_domain
+  - skill_savior_domain
+  - gear_wolf_hunt
+  - exp_domain
+favorite_gifts:
+  - mini_training_kit
+  - pocket_silver_caliper
+  - mechanical_cat_plush
+recommended_gear_sets:
+  - 城市的螺丝 4件套（行装整顿 · 狼王的狩猎）——战技压制/击破毕业首选
+  - 精英主义 4件套（行装整顿 · 乱党的骚动）——谐振压制方向备选
+recommended_main_stats:
+  - 4号位：暴击率 / 生命值%
+  - 5号位：攻击力% / 压制效率
+  - 6号位：绝技充能效率 / 辐射伤害加成
+  - 副词条优先级：充能效率 > 暴击率 > 攻击力%
+recommended_weapons:
+  - 小大人之谜（4星专属动机 · 提升晕眩击破与压制循环）
+  - 繁盛辉光之谜（泛用压制过渡）
+skill_priority:
+  - 1. 战技（E 击破与硬直控制）优先升级
+  - 2. 绝技（Q）次之
+  - 3. 破盾控制相关被动手动解锁
+combo_guide: >-
+  前排击破与控场功能副C，常作为阿芙队或辐射队的破韧核心：
+  切入后直接用「E → 重击 → 普攻×2」集中打击敌人韧性条，大招 Q 就绪时一锤定音打出眩晕控制，立即切回主C（阿芙等）安心打满站场输出。
+combo_keys:
+  - e
+  - heavy
+  - lmb*2
+  - q
+recommended_teams:
+  - 阿芙平民击破队：阿芙 + 咯噔队长 + 馨西亚二世 + 法索
+  - 辐射压制队：任意主C + 咯噔队长 + 蓝舌 + 法索
+community_notes: 4星实用破盾控制位，前期缺乏汀思黎或考狄莱时非常适合过渡并稳定提供眩晕窗口。
+guide_sources: 综合公测社区攻略（巴哈姆特 / Gamerch 四星压制位推荐）

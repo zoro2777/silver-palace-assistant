@@ -57,6 +57,16 @@ class CharacterProfile(BaseModel):
     growth_domains: list[str] = Field(default_factory=list)
     favorite_gifts: list[str] = Field(default_factory=list)
     community_notes: str = ""
+    title_alias: str = ""
+    tier_rating: str = ""
+    recommended_gear_sets: list[str] = Field(default_factory=list)
+    recommended_main_stats: list[str] = Field(default_factory=list)
+    recommended_weapons: list[str] = Field(default_factory=list)
+    skill_priority: list[str] = Field(default_factory=list)
+    combo_guide: str = ""
+    combo_keys: list[str] = Field(default_factory=list)
+    recommended_teams: list[str] = Field(default_factory=list)
+    guide_sources: str = ""
 
 
 class RotationAction(BaseModel):

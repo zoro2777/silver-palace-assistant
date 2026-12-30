@@ -1,0 +1,76 @@
+character_id: blue_tongue
+name: 蓝舌
+title_alias: 军师·口蜜剑 · 辐射减抗辅助
+tier_rating: T1 · 辐射减抗/侦查特化
+role: support
+combat_class: 证人
+faction: 棱地帮
+reactor_element: radiation
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 远程飞镖与诡计毒素投掷，安全拉扯消耗
+heavy_attack:
+  key: lmb
+  hold_sec: 0.42
+  description: 陷阱炼金重击，叠加辐射异常
+skill:
+  key: e
+  cooldown_sec: 7.5
+  hold_sec: 0.08
+  description: 施加团队辐射减抗与防御削减，是辐射体系的减抗发动机
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 范围炼金诡计毒雾领域，持续减抗与后台补伤
+dodge:
+  key: shift
+  cooldown_sec: 0.55
+  description: 隐蔽后撤拉扯，避免正面硬刚
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 0.9
+  description: 奇袭反击核心：抵挡敌方攻击同时削减目标防御并大幅提升反击伤害（约30%~50%）
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_radiation_domain
+  - skill_witness_domain
+  - gear_galloping_lights
+  - exp_domain
+favorite_gifts:
+  - honey_gin
+  - magic_poker
+  - key_intel
+recommended_gear_sets:
+  - 降灵的私语 4件套（行装整顿 · 飞驰的灯影）——谐振/辐射支援减抗首选
+  - 比银河更早的光 4件套（行装整顿 · 骑士的决斗）——通用战技支援备选
+recommended_main_stats:
+  - 4号位：暴击率 / 生命值%
+  - 5号位：攻击力% / 生命值%
+  - 6号位：绝技充能效率 / 辐射属性伤害
+  - 副词条优先级：绝技充能效率 > 攻击力% > 暴击率
+recommended_weapons:
+  - 无声雨之谜（泛用4星支援动机 · 首选）
+  - 假真心之谜（证人系辅助过渡）
+skill_priority:
+  - 1. 战技（E 减抗/破防）= 奇袭反击（削防与反击增伤）优先升级
+  - 2. 绝技（Q）次之
+  - 3. 辐射减抗被动与大世界侦查特性务必解锁
+combo_guide: >-
+  棱地帮编外军师，兼具「辐射减抗发动机」与「大世界探案线索评分加成」双重价值：
+  实战避免正面硬刚，抓敌人高频进攻时机用奇袭/化解（RMB）格挡降防并触发高额反击，接「E → 普攻×2 → Q」铺开全队辐射减抗领域后切主C输出；大世界搜证推理环节也推荐带上。
+combo_keys:
+  - parry
+  - e
+  - lmb*2
+  - q
+recommended_teams:
+  - 辐射开荒减抗队：任意主C + 咯噔队长 + 蓝舌 + 法索
+  - 大世界探案解谜队：主角（侦探）+ 蓝舌 + 汀思黎 + 法索
+community_notes: 前中期成型极快的4星辐射减抗与大世界侦查特化辅助，奇袭格挡降防机制独特，推图探案非常好用。
+guide_sources: 综合公测社区攻略（B站 / 4399 / 巴哈姆特 蓝舌军师解析）

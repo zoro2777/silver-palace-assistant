@@ -1,43 +1,77 @@
 character_id: cynthia_ii
 name: 馨西亚二世
+title_alias: 二世 · 月下城邦的金枝
+tier_rating: T0 · 开服白送人权拐
 role: support
-combat_class: 英雄
+combat_class: 证人
 faction: 皇室甜品派
-reactor_element: support
+reactor_element: silver
 rarity: 5
 normal_attack:
   key: lmb
   hold_sec: 0.08
+  description: 基础纯化攻击，通常仅作补能量过渡
 heavy_attack:
   key: lmb
   hold_sec: 0.55
-  description: 登场蓄力为全队提供高额总伤害加成
+  description: 登场蓄力触发高额全队总伤害加成与伤害加深
 skill:
   key: e
   cooldown_sec: 8.0
   hold_sec: 0.08
-  description: 团队增伤与增益状态刷新
+  description: 施加全队攻击力提升与增伤增益状态，速切核心技能
 ultimate:
   key: q
   cooldown_sec: 16.0
   hold_sec: 0.08
-  description: 强力聚怪 + 全队增伤领域
+  description: 大范围强力聚怪 + 全队增伤与减抗领域
 dodge:
   key: shift
   cooldown_sec: 0.65
+  description: 规避伤害并快速切回主C
 parry_or_ambush:
   key: rmb
   cooldown_sec: 1.0
+  description: 化解应急
 execution:
   key: f
   cooldown_sec: 2.0
+  description: 破盾处决终结技
 growth_domains:
+  - ascension_silver_domain
+  - skill_witness_domain
+  - gear_fugitive_scheme
   - exp_domain
-  - skill_hero_domain
-  - motivation_domain
 favorite_gifts:
   - ornamental_silver_creature
   - exotic_attire
   - foliage_plant
   - vintage_vinyl
-community_notes: 百搭通用增伤聚怪核心，起手登场蓄力+E/Q刷新 team_buff_cynthia 后立即切主C爆发。
+recommended_gear_sets:
+  - 天生银汤匙 4件套（行装整顿 · 逃犯的计谋）——纯化战场支援毕业首选，绝技后给全队长时间增伤
+  - 比银河更早的光 4件套（行装整顿 · 骑士的决斗）——战技支援备选（队内避免同名套装重复）
+recommended_main_stats:
+  - 4号位：生命值% / 暴击率（保证生存即可）
+  - 5号位：攻击力% / 生命值%
+  - 6号位：绝技充能效率 / 生命值%
+  - 副词条优先级：充能效率 > 生命值% > 攻击力%（辅助主要吃4件套特效，声望40前凑齐紫套即可）
+recommended_weapons:
+  - 午间梦之谜（5星专属动机 · 开服14日推演/签到活动可免费获取）
+  - 变虫记（推荐启示卡）
+skill_priority:
+  - 1. 核心增伤被动务必第一时间手动解锁
+  - 2. 绝技（Q）> 战技（E），前期40级凑齐4件套即可上岗
+  - 3. 普攻可不点，节省体力优先给主C
+combo_guide: >-
+  标准速切人权拐：切入战场后先长按重击（蓄力）触发全队总伤加成，紧接着按 E 刷新团队攻击增益；
+  能量满时立刻释放 Q 触发强力聚怪与全队伤害加深领域，随后不贪刀秒切主C（厄什栗/侦探/雷可司）进爆发窗口吃满 Buff。
+combo_keys:
+  - heavy
+  - e
+  - q
+recommended_teams:
+  - 燃烧顶配队：厄什栗·灰姑娘 + 红蔷薇 + 馨西亚二世 + 库拉蒂
+  - 平民阿芙队：阿芙 + 考狄莱 + 馨西亚二世 + 法索
+  - 泛用万能插件：几乎可无缝编入当前版本所有直伤与谐振体系队伍
+community_notes: 开服免费赠送本体与专武的T0泛用人权辅助，集聚怪、加攻、增伤于一体，极低养成成本即可撬动全队大幅伤害提升。
+guide_sources: 综合公测社区攻略（B站 / 巴哈姆特 / 4399 / Gamerch 辅助养成榜）

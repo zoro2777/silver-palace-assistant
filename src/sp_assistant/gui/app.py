@@ -13,6 +13,7 @@ from sp_assistant.core.context import SPContext
 from sp_assistant.gui.hotkeys import GlobalHotkeyWatcher
 from sp_assistant.gui.pages.combat_page import CombatPage
 from sp_assistant.gui.pages.dashboard_page import DashboardPage
+from sp_assistant.gui.pages.guides_page import CharacterGuidesPage
 from sp_assistant.gui.pages.probe_page import ProbePage
 from sp_assistant.gui.pages.stamina_page import StaminaPage
 from sp_assistant.gui.pages.tasks_page import TasksPage
@@ -32,12 +33,21 @@ class SilverPalaceMainWindow(FluentWindow):
         self.dashboard_page = DashboardPage(self.ctx, self)
         self.stamina_page = StaminaPage(self.ctx, self)
         self.combat_page = CombatPage(self.ctx, self)
+        self.guides_page = CharacterGuidesPage(self.ctx, self)
         self.tasks_page = TasksPage(self.ctx, self)
         self.probe_page = ProbePage(self.ctx, self)
+        self.stamina_page.plan_changed.connect(self.dashboard_page.refresh_stamina_summary)
+        self.guides_page.goal_added.connect(self.stamina_page._refresh_plan_table)
+        self.guides_page.goal_added.connect(self.dashboard_page.refresh_stamina_summary)
 
         self.addSubInterface(self.dashboard_page, FluentIcon.HOME, "一条龙总控")
         self.addSubInterface(self.stamina_page, FluentIcon.CALENDAR, "体力与培养规划")
         self.addSubInterface(self.combat_page, FluentIcon.GAME, "战斗与社区排轴")
+        self.addSubInterface(
+            self.guides_page,
+            getattr(FluentIcon, "BOOK_SHELF", FluentIcon.EDUCATION),
+            "角色攻略推荐",
+        )
         self.addSubInterface(self.tasks_page, FluentIcon.SETTING, "日常/周常配置")
         self.addSubInterface(self.probe_page, FluentIcon.CAMERA, "环境探针与建档")
 

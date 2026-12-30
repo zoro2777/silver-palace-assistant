@@ -1,45 +1,80 @@
 character_id: afu
 name: 阿芙
+title_alias: 火焰女仆 · 四星滑铲战神
+tier_rating: T0.5 · 四星平民战神
 role: main_dps
-combat_class: 凶手
-faction: 白银城邦
+combat_class: 英雄
+faction: 女仆协会
 reactor_element: burn
 rarity: 4
 normal_attack:
   key: lmb
   hold_sec: 0.08
-  description: 喷射器平A高频挂燃烧
+  description: 战术霰弹枪/喷火器平A，高频挂燃烧与群怪清理
 heavy_attack:
   key: lmb
   hold_sec: 0.40
-  description: 爆发形态强袭
+  description: 反应釜喷火爆发强袭，大范围灼烧压制
 skill:
   key: e
   cooldown_sec: 5.0
   hold_sec: 0.08
-  description: 切换爆发喷射/高频燃烧破盾，配合闪避滑铲取消后摇
+  description: 激活喷火/霰弹高额范围轰炸，可借闪避滑铲取消后摇大幅提升DPS
 ultimate:
   key: q
   cooldown_sec: 14.0
   hold_sec: 0.08
-  description: 大范围燃烧破盾爆发
+  description: 大范围炽焰喷射清场，兼具优秀削韧破盾效率
 dodge:
   key: shift
   cooldown_sec: 0.55
-  description: 滑铲取消技能后摇（A-E-闪核心循环）
+  description: 滑铲取消技能与普攻后摇（「A-E-闪」滑铲流核心）
 parry_or_ambush:
   key: rmb
   cooldown_sec: 1.0
+  description: 化解应急并维持进攻节奏
 execution:
   key: f
   cooldown_sec: 2.0
+  description: 破盾处决终结技
 growth_domains:
   - ascension_fire_domain
-  - skill_domain
+  - skill_hero_domain
+  - gear_rolling_stone
   - exp_domain
 favorite_gifts:
   - pocket_silver_caliper
   - bunny_milk_candy
   - science_frontier_book
   - lucky_charm
-community_notes: 平民四星燃烧破盾战神，社区主流采用「A-E-闪」滑铲取消后摇流打出高频燃烧与破盾效率。
+recommended_gear_sets:
+  - 生命伪像 4件套（行装整顿 · 滚石的炮火）——社区实测平民阿芙高频谐振/爆发首选
+  - 火与炽 4件套（行装整顿 · 狼王的狩猎）——纯燃烧战技直伤流同样契合
+recommended_main_stats:
+  - 4号位：暴击率 / 暴击伤害
+  - 5号位：攻击力%
+  - 6号位：燃烧属性伤害加成
+  - 副词条优先级：暴击率 = 暴击伤害 > 攻击力% > 充能效率
+recommended_weapons:
+  - 秩序与罚之谜（首选强力输出动机）
+  - 小红帽之谜（高精炼4星过渡优选）
+skill_priority:
+  - 1. 战技（E）= 普通攻击（LMB）优先双拉满
+  - 2. 绝技（Q）次之，增强大范围清场与破盾
+  - 3. 奇袭技最后点，注意手动解锁核心燃烧被动
+combo_guide: >-
+  社区闻名「滑铲取消流」四星平民战神：核心循环为「普攻×2 → 战技(E) → 闪避(Shift)滑铲取消后摇」反复衔接，
+  借助反应釜切换喷火器打出极高频率的范围灼烧与破盾效率；大招就绪后吃满馨西亚二世增伤释放 Q 清场收割。
+combo_keys:
+  - lmb*2
+  - e
+  - dodge
+  - lmb*2
+  - e
+  - dodge
+  - q
+recommended_teams:
+  - 四星平民战神队：阿芙 + 考狄莱 / 咯噔队长 + 馨西亚二世 + 法索
+  - 双火快攻队：厄什栗·灰姑娘 + 阿芙 + 红蔷薇 / 馨西亚二世 + 库拉蒂
+community_notes: 零氪/微氪最强四星主C之一，清杂速度极快且破盾效率优秀，自动排轴已内置 A-E-闪 滑铲取消连段。
+guide_sources: 综合公测社区攻略（巴哈姆特阿芙滑铲流实测 / B站四星战神推荐）

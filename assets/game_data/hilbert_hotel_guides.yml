@@ -1,0 +1,109 @@
+# Hilbert Hotel (希尔伯特旅馆) per-character catalyst / concierge card / souvenir selection guide.
+# Compiled from community Silver Palace guides (GameKee, Bahamut/gamer.com.tw, EnjoyGM).
+# Priority rule:
+#   1. Explicitly matches Lead Character (Slot 1) name/alias ("优先选第一个角色能用的")
+#   2. Matches Lead Character's recommended build archetype / trigger keywords
+#   3. Matches universal S-tier Hotel buffs (冷却/充能/破韧/处刑/暴击/攻击)
+#   4. Fast fallback to Card 1 if no clear preference
+
+universal_tier_s:
+  - 冷却
+  - 充能
+  - 能量
+  - 反应釜
+  - 奇袭
+  - 暴击
+  - 暴伤
+  - 破韧
+  - 处刑
+  - 无视防御
+  - 增伤
+  - 攻击
+  - 伤害提升
+  - 全队
+
+characters:
+  cinderella:
+    aliases: ["灰姑娘", "厄什栗"]
+    archetype: "燃烧/重击范围直伤流"
+    preferred_keywords: ["灰姑娘", "厄什栗", "燃烧", "火", "炽热", "重击", "绝技", "奇袭", "范围", "暴击", "暴伤", "无视防御", "充能", "冷却"]
+  detective:
+    aliases: ["侦探", "主角"]
+    archetype: "重力势能/破韧处刑流"
+    preferred_keywords: ["侦探", "重力", "势能", "破韧", "处刑", "战技", "绝技", "暴击", "暴伤", "冷却", "充能", "奇袭"]
+  kaodilai:
+    aliases: ["考狄莱", "考迪莱"]
+    archetype: "燃烧破防/协战副C流"
+    preferred_keywords: ["考狄莱", "考迪莱", "燃烧", "火", "无视防御", "破防", "破韧", "奇袭", "充能", "战技", "暴击"]
+  cynthia_ii:
+    aliases: ["辛西娅", "馨西娅", "二世"]
+    archetype: "聚怪增伤/绝技循环流"
+    preferred_keywords: ["辛西娅", "馨西娅", "聚怪", "牵引", "全队", "增伤", "充能", "冷却", "绝技", "奇袭"]
+  kulaidi:
+    aliases: ["克莱蒂", "千金"]
+    archetype: "战技无敌帧/奇袭循环流"
+    preferred_keywords: ["克莱蒂", "千金", "战技", "无敌", "奇袭", "冷却", "充能", "闪避", "护盾", "增伤"]
+  afu:
+    aliases: ["阿芙"]
+    archetype: "高频普攻/追击爆发流"
+    preferred_keywords: ["阿芙", "普攻", "高频", "连击", "攻速", "暴击", "暴伤", "奇袭", "增伤", "穿透"]
+  red_rose:
+    aliases: ["红玫瑰", "绯红"]
+    archetype: "爆发处刑/破韧收割流"
+    preferred_keywords: ["红玫瑰", "处刑", "破韧", "暴击", "暴伤", "流血", "绝技", "冷却", "充能"]
+  fasol:
+    aliases: ["法索"]
+    archetype: "护盾治疗/全队保命增伤流"
+    preferred_keywords: ["法索", "护盾", "治疗", "恢复", "全队", "减伤", "增伤", "充能", "冷却"]
+  elgo:
+    aliases: ["尔阁"]
+    archetype: "辅助增伤/充能循环流"
+    preferred_keywords: ["尔阁", "充能", "冷却", "全队", "增伤", "奇袭", "绝技", "反应釜"]
+  susan:
+    aliases: ["梭闪", "苏珊"]
+    archetype: "高频机动/重力连段流"
+    preferred_keywords: ["梭闪", "苏珊", "重力", "高频", "普攻", "闪避", "暴击", "破韧", "奇袭"]
+  grimm:
+    aliases: ["格林"]
+    archetype: "重击破韧/爆发流"
+    preferred_keywords: ["格林", "重击", "破韧", "处刑", "暴击", "攻击", "绝技"]
+  morgane:
+    aliases: ["摩根", "莫甘娜"]
+    archetype: "技能连发/元素爆发流"
+    preferred_keywords: ["摩根", "莫甘娜", "战技", "冷却", "充能", "绝技", "增伤", "暴击"]
+  gucia:
+    aliases: ["古西亚"]
+    archetype: "持续伤害/反应触发流"
+    preferred_keywords: ["古西亚", "异常", "持续", "燃烧", "感电", "充能", "增伤"]
+  lorin:
+    aliases: ["洛林"]
+    archetype: "暴击直伤/追击流"
+    preferred_keywords: ["洛林", "暴击", "暴伤", "追击", "普攻", "重击", "奇袭"]
+  bensen:
+    aliases: ["本森"]
+    archetype: "破韧重装/反击流"
+    preferred_keywords: ["本森", "破韧", "护盾", "反击", "处刑", "攻击", "暴击"]
+  bentham:
+    aliases: ["边沁"]
+    archetype: "技能冷却/控场爆发流"
+    preferred_keywords: ["边沁", "冷却", "充能", "战技", "绝技", "增伤", "控制"]
+  blue_tongue:
+    aliases: ["蓝舌"]
+    archetype: "异常高频/毒伤流"
+    preferred_keywords: ["蓝舌", "异常", "高频", "攻速", "普攻", "增伤", "暴击"]
+  captain_geddon:
+    aliases: ["格登船长", "格登"]
+    archetype: "重击霸体/破韧流"
+    preferred_keywords: ["格登", "重击", "破韧", "护盾", "处刑", "攻击", "暴击"]
+  feys:
+    aliases: ["菲斯"]
+    archetype: "机动连招/奇袭流"
+    preferred_keywords: ["菲斯", "奇袭", "闪避", "高频", "暴击", "充能", "冷却"]
+  rex:
+    aliases: ["雷克斯"]
+    archetype: "爆发大招/直伤流"
+    preferred_keywords: ["雷克斯", "绝技", "暴击", "暴伤", "充能", "攻击", "无视防御"]
+  tinsley:
+    aliases: ["廷斯利"]
+    archetype: "全队辅助/能量循环流"
+    preferred_keywords: ["廷斯利", "充能", "冷却", "全队", "增伤", "护盾", "治疗"]

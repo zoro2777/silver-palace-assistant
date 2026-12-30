@@ -1,0 +1,74 @@
+character_id: elgo
+name: 尔阁
+title_alias: 锈钉酒保 · 凝结打断支援
+tier_rating: T1 · 凝结增伤打断辅
+role: support
+combat_class: 证人
+faction: 锈钉酒吧
+reactor_element: condense
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 佩剑与火器交替轻击，配合雪克杯节奏积攒能量
+heavy_attack:
+  key: lmb
+  hold_sec: 0.40
+  description: 战术干扰射击
+skill:
+  key: e
+  cooldown_sec: 7.5
+  hold_sec: 0.08
+  description: 依托「雪克杯」节奏提供状态缓释、抗性增益与凝结战场支援
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 赋予全队高额伤害提升，并具备强制中断闪烁黄光敌人攻击的战略打断机制
+dodge:
+  key: shift
+  cooldown_sec: 0.6
+  description: 优雅滑步规避
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 0.9
+  description: 战术反制黄光蓄力技
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_condense_domain
+  - skill_witness_domain
+  - gear_knight_duel
+  - exp_domain
+favorite_gifts:
+  - honey_gin
+  - vintage_vinyl
+  - key_intel
+recommended_gear_sets:
+  - 比银河更早的光 4件套（行装整顿 · 骑士的决斗）——战技支援首选（避免与队内其他辅助同名冲突）
+  - 天生银汤匙 4件套（行装整顿 · 逃犯的计谋）——全队绝技增伤备选
+recommended_main_stats:
+  - 4号位：生命值% / 暴击率
+  - 5号位：攻击力% / 生命值%
+  - 6号位：绝技充能效率（确保关键黄光机制时大招就绪）
+  - 副词条优先级：绝技充能效率 > 生命值% > 攻击力%
+recommended_weapons:
+  - 假真心之谜（4星专属动机 · 优化辅助循环与团队增伤）
+  - 无声雨之谜（泛用支援过渡）
+skill_priority:
+  - 1. 绝技（Q 全队增伤 + 黄光打断）优先升级
+  - 2. 战技（E 支援与状态缓释）次之
+  - 3. 手动解锁核心支援被动，普攻可不点
+combo_guide: >-
+  凝结/冰冻体系（边沁队）的专属战略辅助，同时具备极强的首领机制应对能力：
+  平时速切放 E 挂好支援增益即可下场；当首领蓄力或亮起危险黄光提示时，迅速切尔阁释放 Q 强制打断敌人核心招式并给全队拉起增伤，随即切主C打满瘫痪爆发。
+combo_keys:
+  - e
+  - q
+recommended_teams:
+  - 凝结冰冻谐振队：边沁 + 尔阁 + 摩戈 / 馨西亚二世 + 库拉蒂
+  - 机制打断特化队：任意主C + 汀思黎 + 尔阁 + 法索
+community_notes: 独一无二的「黄光攻击强制打断」机制让尔阁在高难首领战与凝结队中拥有不可替代的战术价值。
+guide_sources: 综合公测社区攻略（Gamerch / B站 / TapTap 尔阁机制解析）

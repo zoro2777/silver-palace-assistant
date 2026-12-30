@@ -1,9 +1,11 @@
 character_id: sustain_generic
 name: 生存位（汀思黎/法索/菲斯）
+title_alias: 通用生存位模板（兼容旧排轴）
+tier_rating: 通用模板
 role: sustain
 combat_class: 护卫
 faction: 白银城邦
-reactor_element: shield
+reactor_element: condense
 rarity: 4
 normal_attack:
   key: lmb
@@ -37,4 +39,22 @@ favorite_gifts:
   - mini_training_kit
   - rare_tropical_fruit
   - mechanical_cat_plush
+recommended_gear_sets:
+  - 侍从的准则 4件套（行装整顿 · 异国的挑战）
+  - 医者的宣誓 4件套（行装整顿 · 骑士的决斗）
+recommended_main_stats:
+  - 4号位：生命值% / 治疗加成
+  - 5号位：生命值%
+  - 6号位：绝技充能效率 / 生命值%
+recommended_weapons:
+  - 骑士精神之谜 / 心跳率之谜 / 小聪明之谜（按实际登场生存位选择）
+skill_priority:
+  - 1. 战技（E）= 绝技（Q）优先保证护盾与奶量
+combo_guide: 通用护卫生存位排轴占位模板：护盾状态消失或队伍低血量告警时切出施放 E/Q 后立即下场。具体角色请查看库拉蒂、法索、菲斯独立攻略。
+combo_keys:
+  - e
+  - q
+recommended_teams:
+  - 任意4人小队4号位生存插件（具体推荐库拉蒂 / 法索 / 菲斯）
 community_notes: 通用护卫生存位模板，护盾状态 shield_up 消失或低血量告警时切出施放 E/Q 后立即下场。
+guide_sources: 系统内置通用排轴模板（兼容既有社区配队）

@@ -35,7 +35,7 @@ area_list:
     calibrated: true
   - area_name: 领奖交互提示
     id_mark: false
-    pc_rect: [950, 420, 1380, 640]
+    pc_rect: [880, 380, 1450, 680]
     text: 领取奖励
     key_shortcut: f
     calibrated: true

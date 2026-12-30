@@ -1,0 +1,76 @@
+character_id: bentham
+name: 边沁
+title_alias: 秘书 · 凝结谐振输出
+tier_rating: T1 · 凝结谐振主C
+role: main_dps
+combat_class: 凶手
+faction: 白银城邦
+reactor_element: condense
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 凝结连段高频触发多段凝结谐振附加伤害
+heavy_attack:
+  key: lmb
+  hold_sec: 0.42
+  description: 凝结穿刺重击，强化持续输出循环
+skill:
+  key: e
+  cooldown_sec: 6.0
+  hold_sec: 0.08
+  description: 大幅强化自身攻击力并额外触发多段凝结谐振伤害
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 凝结谐振爆发终结技，冰冻控场与收割兼具
+dodge:
+  key: shift
+  cooldown_sec: 0.6
+  description: 闪避取消后摇并保持输出节奏
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 0.9
+  description: 奇袭与化解均可触发高额攻击力强化被动
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_condense_domain
+  - skill_domain
+  - gear_rolling_stone
+  - exp_domain
+favorite_gifts:
+  - pocket_silver_caliper
+  - key_intel
+  - vintage_vinyl
+recommended_gear_sets:
+  - 生命伪像 4件套（行装整顿 · 滚石的炮火）——凝结谐振输出毕业首选
+  - 狩猎与被猎 4件套（行装整顿 · 督察的管制）——直伤战技过渡备选
+recommended_main_stats:
+  - 4号位：暴击率 / 暴击伤害
+  - 5号位：攻击力%
+  - 6号位：凝结属性伤害加成
+  - 副词条优先级：暴击率 = 暴击伤害 > 攻击力% > 谐振效率
+recommended_weapons:
+  - 办公室之谜（专属动机 · 契合凝结多段谐振机制）
+  - 小红帽之谜（4星通用凶手输出过渡）
+skill_priority:
+  - 1. 战技（E）= 普通攻击（LMB）优先提升多段凝结谐振倍率
+  - 2. 绝技（Q）次之
+  - 3. 奇袭/技能加攻被动务必手动解锁
+combo_guide: >-
+  冰冻/凝结体系的核心四星谐振输出手：先由尔阁（凝结打断增伤）或摩戈（全队谐振暴击）铺好场，
+  边沁尽量以奇袭或 E 技能起手吃满自身攻击力强化，随后连续打出「普攻×4 + 蓄力重击」高频触发多段凝结谐振伤害，大招 Q 就绪后收割爆发。
+combo_keys:
+  - e
+  - lmb*4
+  - heavy
+  - q
+recommended_teams:
+  - 凝结冰冻谐振队：边沁 + 尔阁 + 摩戈 / 馨西亚二世 + 库拉蒂
+  - 平民双核凝结队：边沁 + 汀思黎 + 尔阁 + 法索
+community_notes: 凝结属性4星核心输出，在需要冻结控场或凝结弱点的深渊关卡中表现亮眼。
+guide_sources: 综合公测社区攻略（Gamerch / 巴哈姆特 四星输出与凝结队攻略）

@@ -1,0 +1,76 @@
+character_id: fasol
+name: 法索
+title_alias: 法索医生 · 四星全能充能奶
+tier_rating: T0.5 · 平民必练神奶
+role: sustain
+combat_class: 护卫
+faction: 独立医者
+reactor_element: radiation
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 便携维生装置轻击，补充基础能量
+heavy_attack:
+  key: lmb
+  hold_sec: 0.40
+  description: 病理学蓄力反制
+skill:
+  key: e
+  cooldown_sec: 9.0
+  hold_sec: 0.08
+  description: 全队持续治疗、伤害减免并附带攻击力强化与充能辅助
+ultimate:
+  key: q
+  cooldown_sec: 16.0
+  hold_sec: 0.08
+  description: 终结技「长城」：高额急救回血同时加速全队大招能量循环并补刀
+dodge:
+  key: shift
+  cooldown_sec: 0.65
+  description: 规避首领范围伤害
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+  description: 化解应急
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_radiation_domain
+  - skill_guard_domain
+  - gear_knight_duel
+  - exp_domain
+favorite_gifts:
+  - science_frontier_book
+  - foliage_plant
+  - mini_training_kit
+recommended_gear_sets:
+  - 医者的宣誓 4件套（行装整顿 · 骑士的决斗）——治疗生存位毕业首选
+  - 侍从的准则 4件套（行装整顿 · 异国的挑战）——泛用生存保护备选
+recommended_main_stats:
+  - 4号位：治疗加成 / 生命值%
+  - 5号位：生命值%
+  - 6号位：绝技充能效率 / 生命值%
+  - 副词条优先级：绝技充能效率 > 生命值% > 防御力%
+recommended_weapons:
+  - 心跳率之谜（4星专属动机 · 强化治疗与充能）
+  - 泛用护卫充能/生命类动机过渡
+skill_priority:
+  - 1. 战技（E 持续治疗/减伤）= 绝技（Q 急救抬血）优先升级
+  - 2. 充能与加攻被动务必第一时间手动解锁
+  - 3. 前期保持40~50级穿齐4件套即可稳定奶住全队
+combo_guide: >-
+  主线前期即可获取的「四星战神奶妈」，几乎可塞进任何开荒与深渊二队：
+  平时无需站场，开局或队伍血线下降时切法索按 E 铺开持续治疗、减伤与加攻 Buff；
+  全队大招缺能量或遭遇首领高压AOE时释放 Q 瞬间稳住血线并反哺全队能量，放完立刻切回主C输出。
+combo_keys:
+  - e
+  - q
+recommended_teams:
+  - 平民零氪开荒队：主角（侦探）+ 汀思黎 + 梭闪 + 法索
+  - 阿芙平民战神队：阿芙 + 考狄莱 + 馨西亚二世 + 法索
+  - 泛用生存奶妈：无五星库拉蒂时几乎是全阵容首选4号位
+community_notes: 集治疗、减伤、加攻、充能四合一的顶级四星生存辅助，开荒性价比极高，强烈建议前期拉到可用练度。
+guide_sources: 综合公测社区攻略（B站 / 巴哈姆特 / Gamerch 四星必练榜）

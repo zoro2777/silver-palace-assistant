@@ -23,6 +23,7 @@ def test_gui_main_window_instantiates_all_pages():
         assert win.dashboard_page is not None
         assert win.stamina_page is not None
         assert win.combat_page is not None
+        assert win.guides_page is not None
         assert win.tasks_page is not None
         assert win.probe_page is not None
 
@@ -81,6 +82,8 @@ def test_stamina_page_toggle_custom_domains_updates_preview():
         assert sp.plan_table.item(0, 2).text() == "双倍 (2x)"
         assert sp.plan_table.item(1, 0).text() == "永恒与瞬息"
         assert sp.plan_table.item(1, 2).text() == "单倍 (1x)"
+        # Dashboard summary stays visibly synced with StaminaPage!
+        assert "狼王的狩猎" in win.dashboard_page.stamina_summary_label.text()
     finally:
         win.close()
         app.processEvents()
@@ -118,3 +121,41 @@ def test_dashboard_auto_start_persistence_and_dry_run_safety():
         win2.close()
         app.processEvents()
         _cleanup_instance(win2)
+
+
+def test_guides_page_loads_all_characters_and_updates_detail_on_click():
+    app = QApplication.instance() or QApplication([])
+    win = SilverPalaceMainWindow(instance_id="test_smoke_guides", dry_run=True)
+    try:
+        gp = win.guides_page
+        # All 21 real playable characters loaded (sustain_generic excluded from main showcase)
+        assert len(gp.characters) == 21
+        assert "sustain_generic" not in gp.roster_buttons
+        for cid in ("cinderella", "detective", "cynthia_ii", "tinsley", "rex", "fasol", "bensen"):
+            assert cid in gp.roster_buttons
+
+        # Clicking a character button updates the detail guide view
+        gp.roster_buttons["tinsley"].click()
+        app.processEvents()
+        assert gp.selected_character_id == "tinsley"
+        assert gp.detail_name_label.text() == "汀思黎"
+        assert "百年学术积累" in gp.gear_sets_label.text()
+        assert "隐密齿轮之谜" in gp.weapons_label.text()
+        assert "E 战技" in gp.combo_flow_label.text()
+
+        gp.roster_buttons["detective"].click()
+        app.processEvents()
+        assert gp.selected_character_id == "detective"
+        assert gp.detail_name_label.text() == "主角（侦探）"
+        assert "天授君权" in gp.gear_sets_label.text()
+        assert "镜中你我之谜" in gp.weapons_label.text()
+
+        # Clicking "加入角色培养目标" appends to stamina.character_goals and persists
+        assert not any(g.character_id == "detective" for g in win.ctx.profile.stamina.character_goals)
+        gp.btn_add_goal.click()
+        app.processEvents()
+        assert any(g.character_id == "detective" for g in win.ctx.profile.stamina.character_goals)
+    finally:
+        win.close()
+        app.processEvents()
+        _cleanup_instance(win)

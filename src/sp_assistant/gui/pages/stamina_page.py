@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
@@ -47,6 +47,8 @@ class DomainRowControls:
 
 
 class StaminaPage(ScrollArea):
+    plan_changed = Signal()
+
     def __init__(self, ctx: SPContext, parent=None) -> None:
         super().__init__(parent)
         self.ctx = ctx
@@ -308,13 +310,17 @@ class StaminaPage(ScrollArea):
         if self._loading_ui:
             return
         self.ctx.profile.stamina.mode = self.selected_mode()
+        self.ctx.save_profile()
         self._refresh_plan_table()
+        self.plan_changed.emit()
 
     def _on_max_runs_changed(self, value: int) -> None:
         if self._loading_ui:
             return
         self.ctx.profile.stamina.max_runs_per_session = value
+        self.ctx.save_profile()
         self._refresh_plan_table()
+        self.plan_changed.emit()
 
     def _on_domain_row_changed(self, domain_id: str) -> None:
         if self._loading_ui:
@@ -322,14 +328,30 @@ class StaminaPage(ScrollArea):
         ctrl = self.domain_controls.get(domain_id)
         if ctrl is None:
             return
+        checked = ctrl.checkbox.isChecked()
         self.ctx.profile.stamina.set_custom_target(
             domain_id,
-            enabled=ctrl.checkbox.isChecked(),
+            enabled=checked,
             runs=ctrl.runs_spin.value(),
             reward_multiplier=self._row_multiplier(ctrl),
         )
+        # Auto-link: checking a domain in the 26-domain checklist automatically activates custom mode & persists!
+        if checked and self.selected_mode() == "character_growth":
+            self._loading_ui = True
+            try:
+                self._select_mode_combo("custom")
+                self.ctx.profile.stamina.mode = "custom"
+            finally:
+                self._loading_ui = False
+            InfoBar.info(
+                "已自动联动自定义队列",
+                f"勾选「{ctrl.domain.name}」后已自动切为自定义模式并保存，首页点刷体力将立即生效",
+                parent=self,
+            )
+        self.ctx.save_profile()
         self._update_enabled_summary()
         self._refresh_plan_table()
+        self.plan_changed.emit()
 
     def _sync_all_custom_targets_from_ui(self) -> None:
         st = self.ctx.profile.stamina
@@ -394,6 +416,7 @@ class StaminaPage(ScrollArea):
         self.ctx.save_profile()
         self._update_enabled_summary()
         self._refresh_plan_table()
+        self.plan_changed.emit()
         InfoBar.success("已保存", "体力规划与历练勾选配置已更新并落盘", parent=self)
 
     def _refresh_plan_table(self) -> None:

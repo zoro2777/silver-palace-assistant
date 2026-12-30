@@ -286,8 +286,8 @@ class BattleStateTracker:
         vision: VisionEngine,
         now: float,
         *,
-        ocr_interval_sec: float = 0.45,
-        battle_end_interval_sec: float = 2.0,
+        ocr_interval_sec: float = 2.5,
+        battle_end_interval_sec: float = 2.5,
         force_ocr: bool = False,
         check_battle_end: bool = True,
     ) -> set[str]:

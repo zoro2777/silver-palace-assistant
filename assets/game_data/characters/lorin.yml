@@ -1,0 +1,76 @@
+character_id: lorin
+name: 劳伦
+title_alias: 警视长 · 电激压制破韧
+tier_rating: T1 · 电激队破韧副C
+role: sub_dps
+combat_class: 护卫
+faction: 白银警视厅
+reactor_element: electric
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 警棍与制式武器连击，稳定积累电激晕眩值
+heavy_attack:
+  key: lmb
+  hold_sec: 0.42
+  description: 重击破防，强化对首领韧性条的压制效率
+skill:
+  key: e
+  cooldown_sec: 7.0
+  hold_sec: 0.08
+  description: 电激制压战技，造成高额晕眩与防御耗损，配合雷可司体系极佳
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 警视长范围电激镇压，快速打进硬直/眩晕状态
+dodge:
+  key: shift
+  cooldown_sec: 0.6
+  description: 稳健步法闪避
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 0.9
+  description: 护卫化解反击，附带额外削韧
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_electric_domain
+  - skill_guard_domain
+  - gear_rebel_unrest
+  - exp_domain
+favorite_gifts:
+  - mini_training_kit
+  - key_intel
+  - silver_pocket_watch
+recommended_gear_sets:
+  - 精英主义 4件套（行装整顿 · 乱党的骚动）——谐振压制毕业首选，与雷可司同本双刷省体力
+  - 城市的螺丝 4件套（行装整顿 · 狼王的狩猎）——泛用战技压制备选
+recommended_main_stats:
+  - 4号位：暴击率 / 生命值%
+  - 5号位：攻击力% / 压制效率
+  - 6号位：电激属性伤害 / 绝技充能效率
+  - 副词条优先级：暴击率 > 充能效率 > 攻击力%
+recommended_weapons:
+  - 形式主义之谜（专属动机 · 提升电激压制与破韧效率）
+  - 生死相依之谜（电激雷霆之击向替代动机）
+skill_priority:
+  - 1. 战技（E 晕眩破韧）优先拉高
+  - 2. 绝技（Q）次之，普攻前期够用即可
+  - 3. 压制与电激协同被动务必手动解锁
+combo_guide: >-
+  主线剧情即可解锁的电激压制副C，常作为雷可司电激队的标准2号位破韧手：
+  在敌人高韧性阶段切出劳伦，用「E → 普攻×3 → 重击」高效削减韧性并挂电激压制，绝技 Q 好了直接砸进眩晕虚弱，立刻切雷可司站场打满电激谐振爆发。
+combo_keys:
+  - e
+  - lmb*3
+  - heavy
+  - q
+recommended_teams:
+  - 标准电激队：雷可司 + 劳伦 + 格林 + 法索 / 库拉蒂
+  - 平民压制过渡队：雷可司 + 劳伦 + 馨西亚二世 + 法索
+community_notes: 与雷可司同刷「乱党的骚动」行装本即可双毕业，是电激体系非常省资源的实用破韧位。
+guide_sources: 综合公测社区攻略（巴哈姆特 / Gamerch / RekoWiki 电激压制指南）

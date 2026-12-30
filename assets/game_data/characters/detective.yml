@@ -1,45 +1,81 @@
 character_id: detective
 name: 主角（侦探）
-role: sub_dps
+title_alias: 海基 / 雾宁 · 乌鸦的白喙与利爪
+tier_rating: T0 · 开荒免费战神
+role: main_dps
 combat_class: 英雄
 faction: 侦探事务所
-reactor_element: physical
+reactor_element: gravity
 rarity: 5
 normal_attack:
   key: lmb
   hold_sec: 0.08
-  description: 武士刀近战连斩 / 火铳远程补伤
+  description: 手杖剑近战五段连斩，第1/3/5段命中装填转轮子弹（上限6发）
 heavy_attack:
   key: lmb
-  hold_sec: 0.42
-  description: 双武器蓄力攻击
+  hold_sec: 0.48
+  description: 重力势能满100后长按释放高倍率重力爆发追击
 skill:
   key: e
-  cooldown_sec: 6.0
+  cooldown_sec: 5.5
   hold_sec: 0.08
-  description: 武器切换技与破绽压制
+  description: 消耗子弹触发近远切换连击并积攒重力势能，经典 EEAE 核心循环
 ultimate:
   key: q
   cooldown_sec: 15.0
   hold_sec: 0.08
-  description: 侦探终结技
+  description: 侦探高倍率重力终结技，破防爆发与收割兼具
 dodge:
   key: shift
-  cooldown_sec: 0.6
+  cooldown_sec: 0.55
+  description: 灵巧闪避并获取子弹，衔接远程点射
 parry_or_ambush:
   key: rmb
-  cooldown_sec: 0.9
-  description: 完美化解收益极高，可迅速转守为攻
+  cooldown_sec: 0.85
+  description: 奇袭与完美化解手感极佳，回复子弹并立即转守为攻
 execution:
   key: f
   cooldown_sec: 2.0
+  description: 破盾处决终结技
 growth_domains:
-  - ascension_silver_domain
+  - ascension_gravity_domain
   - skill_hero_domain
+  - gear_rolling_stone
   - exp_domain
 favorite_gifts:
   - silver_pocket_watch
   - honey_gin
   - key_intel
   - magic_poker
-community_notes: 英雄副C/补轴位，完美化解收益极高，负责填补主C技能真空期与破绽衔接。
+recommended_gear_sets:
+  - 天授君权 4件套（行装整顿 · 滚石的炮火）——重力战技输出毕业套
+  - 狩猎与被猎 4件套（行装整顿 · 督察的管制）——通用直伤战技输出套
+recommended_main_stats:
+  - 4号位：暴击率 / 暴击伤害
+  - 5号位：攻击力%
+  - 6号位：重力属性伤害加成 / 攻击力%
+  - 副词条优先级：暴击率 = 暴击伤害 > 攻击力% > 充能效率
+recommended_weapons:
+  - 镜中你我之谜（5星专属动机 · 可通过商店/思绪代币稳定兑换）
+  - 泛用5星/4星英雄类直伤动机过渡
+skill_priority:
+  - 1. 战技（E）优先拉满（核心 EEAE 与满势能强化输出）
+  - 2. 普通攻击（LMB）紧随其后（装填子弹与日常直伤占比高）
+  - 3. 绝技（Q）> 奇袭技，被动尽早手动解锁
+combo_guide: >-
+  开局先以普攻第1/3/5段（或闪避/完美化解）快速攒满子弹（上限6颗），随后打出社区经典「EEAE」战技子弹循环以高速累积重力势能；
+  当重力势能达到100点时立刻长按战技/重击打出高倍率重力爆发，接绝技 Q 收割。改版后奇袭技与化解手感极佳，单人即可丝滑通关主线。
+combo_keys:
+  - lmb*3
+  - e
+  - e
+  - lmb
+  - e
+  - heavy
+  - q
+recommended_teams:
+  - 零氪平民开荒战神队：主角（侦探）+ 汀思黎 + 梭闪 + 法索
+  - 重力高配破韧队：主角（侦探）+ 绊生 + 梭闪 / 馨西亚二世 + 菲斯
+  - 双C速切队：主角（侦探）+ 阿芙 + 馨西亚二世 + 库拉蒂
+community_notes: 开局免费获取的T0级重力直伤主C，伤害不逊色于限定五星，且专属动机「镜中你我之谜」可直接兑换，性价比拉满。
+guide_sources: 综合公测社区攻略（B站 / 巴哈姆特 / Huginn.gg 主角侦探指南）

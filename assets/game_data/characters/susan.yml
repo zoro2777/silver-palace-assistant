@@ -1,0 +1,74 @@
+character_id: susan
+name: 梭闪
+title_alias: 信使 · 重力开荒增伤辅
+tier_rating: T1 · 侦探重力队专辅
+role: support
+combat_class: 护卫
+faction: 白银信使
+reactor_element: gravity
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 轻快连击快速补充少量能量
+heavy_attack:
+  key: lmb
+  hold_sec: 0.40
+  description: 疾驰压制
+skill:
+  key: e
+  cooldown_sec: 7.5
+  hold_sec: 0.08
+  description: 高效速切重力战场支援，提供团队伤害与循环润滑增益
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 全队增益与战术加速领域，放大重力主C爆发期伤害
+dodge:
+  key: shift
+  cooldown_sec: 0.55
+  description: 极速机动闪避
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+  description: 化解应急
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_gravity_domain
+  - skill_guard_domain
+  - gear_knight_duel
+  - exp_domain
+favorite_gifts:
+  - lucky_charm
+  - bunny_milk_candy
+  - key_intel
+recommended_gear_sets:
+  - 比银河更早的光 4件套（行装整顿 · 骑士的决斗）——战技支援首选，与侦探主C契合度极高
+  - 天生银汤匙 4件套（行装整顿 · 逃犯的计谋）——队内未携带馨西亚二世时的强力替代
+recommended_main_stats:
+  - 4号位：生命值%
+  - 5号位：生命值% / 攻击力%
+  - 6号位：绝技充能效率
+  - 副词条优先级：绝技充能效率 > 生命值% > 攻击力%
+recommended_weapons:
+  - 无声雨之谜（专属支援动机 · 首选）
+  - 死者降灵之谜（替代支援动机）
+skill_priority:
+  - 1. 战技（E）= 绝技（Q）优先保证辅助增益覆盖
+  - 2. 核心支援被动第一时间手动解锁
+  - 3. 前期40级穿齐4件套即可毕业上岗，无需过度投入体力
+combo_guide: >-
+  开荒期极好用的四星速切辅助，是零氪「主角侦探重力队」的黄金搭档：
+  战斗中不占主C站场时间，每轮爆发前速切梭闪「E → Q」秒挂团队重力/战技增益并触发4件套特效，立刻切回主角（侦探）打 EEAE 满势能爆发。
+combo_keys:
+  - e
+  - q
+recommended_teams:
+  - 零氪平民开荒战神队：主角（侦探）+ 汀思黎 + 梭闪 + 法索
+  - 低成本重力完整队：主角（侦探）+ 绊生 + 梭闪 + 菲斯
+community_notes: 获取门槛低、养成省心，穿一套「比银河更早的光」4件套就能给侦探重力队提供可观增益。
+guide_sources: 综合公测社区攻略（B站平民开荒队 / 巴哈姆特重力队配队指南）

@@ -133,6 +133,11 @@ class GameController(ABC):
     def mouse_wheel(self, delta: int, pt: Point | None = None) -> None:
         ...
 
+    @abstractmethod
+    def move_mouse_relative(self, dx: int, dy: int = 0, steps: int = 8) -> None:
+        """Rotate 3D camera using relative mouse deltas (MOUSEEVENTF_MOVE)."""
+        ...
+
     def is_admin(self) -> bool:
         if sys.platform != "win32":
             return False
@@ -209,6 +214,9 @@ class MockGameController(GameController):
             cp = self._profile.to_client_point(pt)
             payload.update({"x": cp.x, "y": cp.y})
         self.actions.append(RecordedAction("mouse_wheel", payload))
+
+    def move_mouse_relative(self, dx: int, dy: int = 0, steps: int = 8) -> None:
+        self.actions.append(RecordedAction("camera_move", {"dx": int(dx), "dy": int(dy), "steps": steps}))
 
 
 class Win32GameController(GameController):
@@ -592,3 +600,38 @@ class Win32GameController(GameController):
             self._move_cursor_physical(info.client_left + cp.x, info.client_top + cp.y)
             time.sleep(0.02)
         self._send_mouse_input(0x0800, mouse_data=int(delta))
+
+    def move_mouse_relative(self, dx: int, dy: int = 0, steps: int = 8) -> None:
+        if sys.platform != "win32":
+            return
+        self._ensure_foreground()
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", wintypes.LONG),
+                ("dy", wintypes.LONG),
+                ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t),
+            ]
+
+        class _INPUT_UNION(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _anonymous_ = ("u",)
+            _fields_ = [("type", wintypes.DWORD), ("u", _INPUT_UNION)]
+
+        n = max(1, int(steps))
+        rem_x, rem_y = int(dx), int(dy)
+        for i in range(n):
+            sx = round(rem_x / (n - i))
+            sy = round(rem_y / (n - i))
+            rem_x -= sx
+            rem_y -= sy
+            if sx == 0 and sy == 0:
+                continue
+            inp = INPUT(type=0, mi=MOUSEINPUT(sx, sy, 0, 0x0001, 0, 0))
+            ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+            time.sleep(0.014)

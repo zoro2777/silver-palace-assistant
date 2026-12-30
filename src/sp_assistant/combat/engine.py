@@ -135,8 +135,13 @@ class AutoBattleOperator:
 
             members = getattr(ctx, "detected_squad", None)
             if not members:
-                members = detect_live_squad(ctx, repo)
-                ctx.detected_squad = members
+                if ctx.current_screen == "battle" and not ctx.dry_run:
+                    # Never leave combat to inspect squad mid-fight
+                    ctx.log("[自动排轴] 已在战斗中，跳过切菜单识别编队，使用默认通用阵容排轴")
+                    members = ["cinderella", "kaodilai", "cynthia_ii", "kulaidi"]
+                else:
+                    members = detect_live_squad(ctx, repo)
+                    ctx.detected_squad = members
             self.team = synthesize_team_rotation(members, repo)
             ctx.log(f"[自动排轴] 已为当前配队生成战斗轴：{self.team.name}")
         else:
@@ -354,16 +359,17 @@ class AutoBattleOperator:
             return elapsed
 
         if action.op == "camera_recenter":
-            dur = action.hold_sec if action.hold_sec is not None else 0.18
+            dur = action.hold_sec if action.hold_sec is not None else 0.14
             if emit_to_controller:
-                self.ctx.controller.drag(Point(960, 540), Point(1080, 540), duration_sec=dur)
+                self.ctx.controller.move_mouse_relative(dx=460, dy=0, steps=6)
+                self.ctx.controller.key_press("w", hold_sec=0.22)
             self.state.mark_recentered(sim_time)
             events.append(
                 CombatStepEvent(
                     round(sim_time, 3),
                     self.active_character_id,
                     "camera_recenter",
-                    "drag_right",
+                    "rel_turn+w",
                     action.comment,
                     rule_name=rule_name,
                 )
@@ -651,7 +657,7 @@ class AutoBattleOperator:
         poll_interval = (
             vision_interval_sec
             if vision_interval_sec is not None
-            else max(0.08, self.team.tick_interval_sec)
+            else (0.45 if (emit_to_controller and not self.ctx.dry_run) else max(0.08, self.team.tick_interval_sec))
         )
         start_wall = time.monotonic()
 

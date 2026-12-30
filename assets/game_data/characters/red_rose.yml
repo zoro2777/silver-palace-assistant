@@ -1,42 +1,76 @@
 character_id: red_rose
 name: 红蔷薇
-role: sub_dps
-combat_class: 凶手
+title_alias: 舞者 · 燃烧暴伤专拐
+tier_rating: T0.5 · 燃烧队核心专辅
+role: support
+combat_class: 救星
 faction: 蔷薇结社
-reactor_element: pierce
+reactor_element: burn
 rarity: 5
 normal_attack:
   key: lmb
   hold_sec: 0.08
+  description: 舞步轻击衔接玫瑰印记
 heavy_attack:
   key: lmb
   hold_sec: 0.40
+  description: 穿刺重击补充燃烧异常积累
 skill:
   key: e
   cooldown_sec: 6.5
   hold_sec: 0.08
-  description: 位移穿刺并施加无视防御/暴伤增益（rose_debuff）
+  description: 位移穿刺并施加无视防御与高额暴击伤害/燃烧伤害加深（rose_debuff）
 ultimate:
   key: q
   cooldown_sec: 15.0
   hold_sec: 0.08
-  description: 玫瑰领域爆发补伤
+  description: 绽放玫瑰领域，全队叠加燃烧伤害层数与团队暴伤增益
 dodge:
   key: shift
   cooldown_sec: 0.55
-  description: 完美闪避生成玫瑰触发暴伤拐
+  description: 完美闪避生成玫瑰，触发「群花与命运」套装与自身暴伤拐，操作上限极高
 parry_or_ambush:
   key: rmb
   cooldown_sec: 1.0
+  description: 化解衔接反击
 execution:
   key: f
   cooldown_sec: 2.0
+  description: 破盾处决终结技
 growth_domains:
-  - ascension_silver_domain
-  - skill_domain
+  - ascension_fire_domain
+  - skill_savior_domain
+  - gear_fugitive_scheme
   - exp_domain
 favorite_gifts:
   - eternal_bouquet
   - limited_lipstick
   - vintage_vinyl
-community_notes: 凶手副C兼暴伤/减防拐，常与厄什栗·灰姑娘和馨西亚二世组高配爆发队。
+recommended_gear_sets:
+  - 群花与命运 4件套（行装整顿 · 逃犯的计谋）——燃烧战技支援毕业套，完美闪避进一步放大暴伤收益
+  - 比银河更早的光 4件套（行装整顿 · 骑士的决斗）——稳定战技支援过渡套
+recommended_main_stats:
+  - 4号位：暴击伤害 / 暴击率
+  - 5号位：攻击力%
+  - 6号位：绝技充能效率 / 燃烧伤害加成
+  - 副词条优先级：充能效率 > 暴击伤害 > 暴击率 > 攻击力%
+recommended_weapons:
+  - 血洗礼之谜（5星专属动机 · 燃烧队增伤核心）
+  - 红鞋（推荐启示卡）
+skill_priority:
+  - 1. 战技（E）= 绝技（Q）优先升级（核心暴伤、燃烧加深与无视防御来源）
+  - 2. 被动技能务必手动解锁
+  - 3. 普攻维持基础等级即可
+combo_guide: >-
+  作为燃烧队（厄什栗/阿芙）的专属上限拐，核心思路是在主C进爆发窗口前切出红蔷薇：
+  尽量利用闪避（理想状态触发完美闪避生成玫瑰）接 E 挂上减防与燃烧易伤，能量就绪时立刻开启 Q 铺开玫瑰领域，随后秒切厄什栗打满淬火爆发。
+combo_keys:
+  - dodge
+  - e
+  - lmb*2
+  - q
+recommended_teams:
+  - 燃烧顶配爆发队：厄什栗·灰姑娘 + 红蔷薇 + 馨西亚二世 + 库拉蒂
+  - 双火强攻队：厄什栗·灰姑娘 + 红蔷薇 + 阿芙 / 考狄莱 + 法索
+community_notes: 燃烧体系天花板级辅助/副C，集暴伤拐、燃烧伤害加深与无视防御于一体，完美闪避手法越熟练收益越高。
+guide_sources: 综合公测社区攻略（Gamerch / 巴哈姆特 / B站 燃烧队专辅攻略）

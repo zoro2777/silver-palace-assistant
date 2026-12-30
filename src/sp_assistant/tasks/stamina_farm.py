@@ -1,17 +1,21 @@
-"""Task: Farm stamina domains via 待办事项->历练 (培养目标 or custom tabs) with 1x/2x rewards."""
+"""Task: Farm stamina domains via 待办事项->历练 with pre-battle squad detection, true domain linkage, and 360° beacon homing."""
 
 from __future__ import annotations
 
-import re
 import time
 
+import cv2
+import numpy as np
+
+from sp_assistant.combat.auto_planner import detect_live_squad, synthesize_team_rotation
 from sp_assistant.combat.engine import AutoBattleOperator
 from sp_assistant.combat.loader import CombatAssetRepository
+from sp_assistant.combat.schema import TeamRotationConfig
 from sp_assistant.core.context import SPContext
 from sp_assistant.core.operation import NodeResult, Operation, node_from, operation_node
-from sp_assistant.core.resolution import Point
+from sp_assistant.core.resolution import Point, Rect
 from sp_assistant.core.vision import mask_uid_region
-from sp_assistant.game.catalog import GameCatalog
+from sp_assistant.game.catalog import DomainEntry, GameCatalog
 from sp_assistant.game.planner import PlannedDomainRun, build_stamina_plan
 
 
@@ -27,6 +31,7 @@ class StaminaFarmTask(Operation):
         self.plan: list[PlannedDomainRun] = []
         self._plan_idx: int = 0
         self._completed_runs: int = 0
+        self._prepared_rotation: TeamRotationConfig | None = None
 
     @operation_node("生成体力刷本计划", is_start=True)
     def prepare_plan(self) -> NodeResult:
@@ -37,8 +42,9 @@ class StaminaFarmTask(Operation):
         if not self.plan:
             return NodeResult.skipped("当前无待执行的体力刷本目标")
         total_stamina = sum(p.total_stamina for p in self.plan)
+        names = "、".join(f"{p.domain_name}×{p.runs}({p.reward_multiplier}x)" for p in self.plan)
         self.ctx.log(
-            f"[体力] 模式={cfg.mode}，共规划 {len(self.plan)} 个目标，预计消耗 {total_stamina} 精力，配队={cfg.team_id}"
+            f"[体力] 模式={cfg.mode}，队列：[{names}]，预计消耗 {total_stamina} 精力，配队={cfg.team_id}"
         )
         return NodeResult.ok(
             planned_targets=[
@@ -54,10 +60,121 @@ class StaminaFarmTask(Operation):
         )
 
     @node_from("生成体力刷本计划")
+    @operation_node("战前识别当前出战配队并准备排轴")
+    def prepare_combat_squad(self) -> NodeResult:
+        cfg = self.ctx.profile.stamina
+        if cfg.team_id == "auto":
+            members = self.ctx.detected_squad
+            if not members:
+                members = detect_live_squad(self.ctx, self.combat_repo)
+                self.ctx.detected_squad = members
+            self._prepared_rotation = synthesize_team_rotation(members, self.combat_repo)
+            self.ctx.log(f"[体力] 战前已备好自动排轴：{self._prepared_rotation.name}")
+        else:
+            self._prepared_rotation = self.combat_repo.get_team(cfg.team_id)
+        return NodeResult.ok(team_name=self._prepared_rotation.name)
+
+    @node_from("战前识别当前出战配队并准备排轴")
     @operation_node("进入待办事项·历练界面")
     def open_domains(self) -> NodeResult:
         self.ctx.goto_screen("stamina_domains")
         return NodeResult.ok()
+
+    def _click_domain_go_button(self, domain: DomainEntry, mode: str) -> bool:
+        """Locate the exact requested domain card (never blind row-1!) and click its 前往 button."""
+        if self.ctx.dry_run:
+            if domain.category_tab_area and mode == "custom":
+                self.ctx.click_area("stamina_domains", domain.category_tab_area, wait_sec=0.4)
+            self.ctx.click_area("stamina_domains", "培养目标首个前往按钮", wait_sec=0.6)
+            return True
+
+        list_area = self.ctx.screen_registry.get_area("stamina_domains", "副本卡片列表区")
+
+        # 1. In character_growth mode, try matching the exact domain name inside 培养目标 first
+        if mode == "character_growth":
+            self.ctx.click_area("stamina_domains", "培养目标分类", wait_sec=0.9)
+            if self._find_and_click_go_in_current_list(domain.screen_tab_text, list_area.rect, "vertical"):
+                return True
+            self.ctx.log(
+                f"[体力] 培养目标页未直接显示「{domain.screen_tab_text}」，自动切换至分类「{domain.category_group}」查找"
+            )
+
+        # 2. Switch to the domain's exact category tab (e.g. 日常筹备 for 实战锻炼 / 动机分析 / 资金筹集)
+        if domain.category_tab_area:
+            self.ctx.click_area("stamina_domains", domain.category_tab_area, wait_sec=0.9)
+        return self._find_and_click_go_in_current_list(
+            domain.screen_tab_text, list_area.rect, domain.scroll_axis
+        )
+
+    def _find_and_click_go_in_current_list(
+        self,
+        target_text: str,
+        list_rect: Rect,
+        scroll_axis: str = "none",
+    ) -> bool:
+        """Find target_text inside list_rect and click its paired 前往 button."""
+        max_scrolls = 0 if scroll_axis == "none" else (5 if scroll_axis == "horizontal" else 3)
+        for attempt in range(max_scrolls + 1):
+            frame = mask_uid_region(self.ctx.controller.capture())
+            hits = self.ctx.vision.ocr_rect(frame, list_rect)
+
+            title_rect: Rect | None = None
+            for txt, _conf, rect in hits:
+                if target_text in txt or txt in target_text and len(txt) >= 3:
+                    title_rect = rect
+                    break
+
+            if title_rect is not None:
+                # Look for the nearest "前往" button aligned with this domain card
+                go_candidates = [
+                    r for t, _c, r in hits if "前往" in t
+                ]
+                chosen_go: Point | None = None
+                if scroll_axis == "horizontal":
+                    # Horizontal cards: 前往 sits below the card title around same x column
+                    col_matches = [
+                        r for r in go_candidates
+                        if abs(r.center.x - title_rect.center.x) <= 180 and r.center.y >= title_rect.y1
+                    ]
+                    if col_matches:
+                        chosen_go = min(col_matches, key=lambda r: abs(r.center.x - title_rect.center.x)).center
+                    else:
+                        chosen_go = Point(min(1650, title_rect.x1 + 95), 838)
+                else:
+                    # Row cards (培养目标 / 日常筹备 / 潜质探索 / 手法积累 / 重案回顾):
+                    # Try same-row 前往 (培养目标) first, then below-title 前往 (grid cards)
+                    same_row = [
+                        r for r in go_candidates
+                        if abs(r.center.y - title_rect.center.y) <= 60 and r.center.x >= title_rect.x1
+                    ]
+                    if same_row:
+                        chosen_go = min(same_row, key=lambda r: abs(r.center.y - title_rect.center.y)).center
+                    else:
+                        below_same_col = [
+                            r for r in go_candidates
+                            if 0 <= (r.center.y - title_rect.y2) <= 240
+                            and abs(r.center.x - title_rect.center.x) <= 220
+                        ]
+                        if below_same_col:
+                            chosen_go = min(
+                                below_same_col,
+                                key=lambda r: abs(r.center.x - title_rect.center.x) + (r.center.y - title_rect.y2),
+                            ).center
+                        else:
+                            chosen_go = Point(min(1650, title_rect.center.x + 20), min(1000, title_rect.y2 + 115))
+
+                self.ctx.log(f"[体力] 已定位副本「{target_text}」→ 点击前往 ({chosen_go.x}, {chosen_go.y})")
+                self.ctx.controller.click(chosen_go)
+                self.ctx.sleep(1.5)
+                return True
+
+            if attempt < max_scrolls:
+                ticks = 10 if scroll_axis == "horizontal" else 4
+                for _ in range(ticks):
+                    self.ctx.controller.mouse_wheel(-360, pt=Point(1100, 560))
+                    self.ctx.sleep(0.05)
+                self.ctx.sleep(0.45)
+        return False
 
     @node_from("进入待办事项·历练界面")
     @node_from("执行单个目标刷本", status="next_target")
@@ -77,156 +194,307 @@ class StaminaFarmTask(Operation):
         )
 
         domain = self.catalog.get_domain(item.domain_id)
-        if cfg.mode == "character_growth" and not self.ctx.dry_run:
-            # Prefer the game's built-in 培养目标 tracker when available
-            self.ctx.click_area("stamina_domains", "培养目标分类", wait_sec=0.8)
-            self.ctx.click_area("stamina_domains", "培养目标首个前往按钮", wait_sec=1.5)
-        else:
-            if domain and domain.category_tab_area:
-                self.ctx.click_area("stamina_domains", domain.category_tab_area, wait_sec=0.8)
-            if not self.ctx.dry_run and domain and domain.screen_tab_text:
-                list_area = self.ctx.screen_registry.get_area("stamina_domains", "副本卡片列表区")
-                hit = self._find_domain_with_scroll(
-                    domain.screen_tab_text, list_area.rect, scroll_axis=domain.scroll_axis
-                )
-                if hit is not None and hit.rect:
-                    # Horizontal gear cards have their "前往" button at y~838; grid cards sit ~115px below title
-                    if domain.scroll_axis == "horizontal":
-                        go_pt = Point(min(1650, hit.rect.x1 + 95), 838)
-                    else:
-                        go_pt = Point(hit.rect.center.x + 20, min(1000, hit.rect.y2 + 115))
-                    self.ctx.controller.click(go_pt)
-                    self.ctx.sleep(1.5)
-                else:
-                    self.ctx.log(f"[体力] 未在当前分类找到副本「{domain.screen_tab_text}」，跳过本目标")
-                    return NodeResult.ok(
-                        "next_target" if self._plan_idx < len(self.plan) else "all_done",
-                        completed_runs=self._completed_runs,
-                    )
-            else:
-                self.ctx.click_area("stamina_domains", "培养目标首个前往按钮", wait_sec=1.0)
+        if domain is None:
+            self.ctx.log(f"[体力] 未知副本 ID：{item.domain_id}，跳过")
+            return NodeResult.ok(
+                "next_target" if self._plan_idx < len(self.plan) else "all_done",
+                completed_runs=self._completed_runs,
+            )
+
+        if not self._click_domain_go_button(domain, cfg.mode):
+            self.ctx.log(f"[体力] 未找到副本「{domain.screen_tab_text}」的前往按钮，跳过本目标")
+            return NodeResult.ok(
+                "next_target" if self._plan_idx < len(self.plan) else "all_done",
+                completed_runs=self._completed_runs,
+            )
 
         if not self.ctx.dry_run:
             # 1. Click 快速移动 on map sidebar -> wait teleport -> 0.25s W + F -> click 进入历练
             self.ctx.click_area("stamina_domains", "大地图快速移动按钮", wait_sec=5.5)
-            self.ctx.controller.key_press("w", hold_sec=0.25)
+            self.ctx.controller.key_press("w", hold_sec=0.28)
             self.ctx.sleep(0.25)
             self.ctx.controller.key_press("f", hold_sec=0.08)
-            self.ctx.sleep(1.4)
+            self.ctx.sleep(1.5)
             self.ctx.click_area("stamina_domains", "进入历练按钮", wait_sec=3.5)
 
         self.ctx.current_screen = "battle"
-        battle_op = AutoBattleOperator(self.ctx, self.combat_repo, team_id=cfg.team_id)
+        battle_op = AutoBattleOperator(
+            self.ctx,
+            self.combat_repo,
+            team_id=cfg.team_id,
+            team_override=self._prepared_rotation,
+        )
 
         for run_no in range(1, item.runs + 1):
             if self.ctx.should_stop():
                 break
-            self.ctx.log(f"[体力] 第 {run_no}/{item.runs} 轮战斗开始（配队：{cfg.team_id}）")
+            self.ctx.log(f"[体力] 第 {run_no}/{item.runs} 轮战斗开始（排轴：{battle_op.team.name}）")
             if self.ctx.dry_run:
                 summary = battle_op.simulate(max_seconds=6.0)
                 self.ctx.log(
                     f"[体力][Dry-Run] 仿真完成：{summary.total_inputs} 次输入，{summary.loops_completed} 轮循环"
                 )
+                self.ctx.click_area("battle", "领奖交互提示", wait_sec=0.5)
+                opened = True
             else:
                 last_check = [0.0]
-                misses = [0]
 
-                def _is_victory(lc: list[float] = last_check, ms: list[int] = misses) -> bool:
+                def _is_victory(lc: list[float] = last_check) -> bool:
                     now = time.perf_counter()
                     if now - lc[0] < 3.5:
                         return False
                     lc[0] = now
-                    self.ctx.controller.key_press("w", hold_sec=0.25)
                     safe_frame = mask_uid_region(self.ctx.controller.capture())
-                    obj_area = self.ctx.screen_registry.get_area("battle", "战斗目标进度区")
-                    timer_area = self.ctx.screen_registry.get_area("battle", "战斗倒计时区")
-                    obj_txt = " ".join(
-                        t for t, _, _ in self.ctx.vision.ocr_rect(safe_frame, obj_area.rect)
-                    )
-                    timer_txt = " ".join(
-                        t for t, _, _ in self.ctx.vision.ocr_rect(safe_frame, timer_area.rect)
-                    )
-                    in_combat = ("击败所有" in obj_txt) or bool(re.search(r"\d{2}:\d{2}", timer_txt))
-                    if in_combat:
-                        ms[0] = 0
-                        return False
-                    ms[0] += 1
-                    return ms[0] >= 2
+                    # Zero-false-positive check: bottom-right exploration HUD (召唤马匹 / 功能轮盘 / 抓取 / 观察)
+                    # ONLY reappears when open-world domain combat is 100% finished!
+                    rh_hits = self.ctx.vision.ocr_rect(safe_frame, Rect(1700, 750, 1915, 1065))
+                    rh_txt = " ".join(t for t, _, _ in rh_hits)
+                    return any(k in rh_txt for k in ("召唤马匹", "功能轮盘", "抓取", "观察"))
 
-                battle_op.run_live(max_seconds=150.0, is_victory_fn=_is_victory)
-                self.ctx.sleep(1.5)
-                self._approach_and_open_reward_beacon()
+                battle_op.run_live(
+                    max_seconds=160.0,
+                    is_victory_fn=_is_victory,
+                    vision_interval_sec=0.65,
+                )
+                self.ctx.sleep(1.8)
+                opened = self._approach_and_open_reward_beacon()
+                if not opened:
+                    self.ctx.log("[体力] ⚠ 首次靠近信标未打开领奖弹窗，后退微调后重试")
+                    self.ctx.controller.key_press("s", hold_sec=0.45)
+                    self.ctx.sleep(0.3)
+                    opened = self._approach_and_open_reward_beacon()
 
-            if self.ctx.dry_run:
-                self.ctx.click_area("battle", "领奖交互提示", wait_sec=0.5)
+            if not opened and not self.ctx.dry_run:
+                self.ctx.log("[体力] ❌ 未能打开单/双倍领奖弹窗，跳过本轮领奖避免误点")
+                self.ctx.current_screen = "world"
+                break
 
-            self.ctx.log(f"[体力] 自动领取奖励：{mult_label}")
-            self.ctx.click_area("stamina_domains", claim_area, wait_sec=0.5)
-            self.ctx.click_area("stamina_domains", "确认领取奖励按钮", wait_sec=2.0)
-            self._completed_runs += 1
+            claimed_ok = self._claim_reward_and_verify(item.reward_multiplier, claim_area, mult_label)
+            if claimed_ok:
+                self._completed_runs += 1
 
-            if run_no < item.runs:
-                self.ctx.click_area("stamina_domains", "再次挑战按钮", wait_sec=3.0)
-            else:
+            if run_no < item.runs and claimed_ok:
+                self.ctx.click_area("stamina_domains", "再次挑战按钮", wait_sec=3.2)
+            elif claimed_ok:
                 self.ctx.click_area("stamina_domains", "退出副本按钮", wait_sec=2.5)
                 self.ctx.current_screen = "world"
+            else:
+                self.ctx.current_screen = "world"
+                break
 
         if self._plan_idx < len(self.plan):
             self.ctx.goto_screen("stamina_domains")
             return NodeResult.ok("next_target", completed_runs=self._completed_runs)
         return NodeResult.ok("all_done", completed_runs=self._completed_runs)
 
-    def _approach_and_open_reward_beacon(self) -> bool:
-        """Visually steer toward the post-battle scales reward beacon and press F."""
-        prompt_area = self.ctx.screen_registry.get_area("battle", "领奖交互提示")
-        for step in range(14):
-            if self.ctx.should_stop():
-                return False
-            frame = self.ctx.controller.capture()
-            safe = mask_uid_region(frame)
-            hits = self.ctx.vision.ocr_rect(safe, prompt_area.rect)
-            prompt_txt = " ".join(t for t, _, _ in hits)
-            if any(k in prompt_txt for k in ("领取", "奖励", "开启", "交互", "互动")):
-                self.ctx.log("[体力] 已到达领奖信标，按 F 打开单/双倍领奖面板")
-                self.ctx.controller.key_press("f", hold_sec=0.08)
-                self.ctx.sleep(1.5)
+    def _is_reward_modal_open(self) -> bool:
+        """Verify the 领取奖励 (消耗x30 / 消耗x60 / 放弃奖励) popup is genuinely open."""
+        if self.ctx.dry_run:
+            return True
+        safe = mask_uid_region(self.ctx.controller.capture())
+        hits = self.ctx.vision.ocr_rect(safe, Rect(440, 250, 1280, 810))
+        txt = " ".join(t for t, _, _ in hits)
+        return any(k in txt for k in ("消耗x30", "消耗x60", "获取奖励", "获取2倍", "放弃奖励"))
+
+    def _is_settlement_screen_open(self) -> bool:
+        """Verify 历练成功 / 退出历练 / 再来一次 settlement screen appeared after claiming."""
+        if self.ctx.dry_run:
+            return True
+        safe = mask_uid_region(self.ctx.controller.capture())
+        hits_top = self.ctx.vision.ocr_rect(safe, Rect(800, 180, 1120, 310))
+        hits_bot = self.ctx.vision.ocr_rect(safe, Rect(580, 940, 1340, 1040))
+        txt = " ".join(t for t, _, _ in (*hits_top, *hits_bot))
+        return any(k in txt for k in ("历练成功", "退出历练", "再来一次"))
+
+    def _claim_reward_and_verify(self, multiplier: int, claim_area: str, mult_label: str) -> bool:
+        self.ctx.log(f"[体力] 自动领取奖励：{mult_label}")
+        self.ctx.click_area("stamina_domains", claim_area, wait_sec=0.55)
+        self.ctx.click_area("stamina_domains", "确认领取奖励按钮", wait_sec=2.2)
+        if self.ctx.dry_run:
+            return True
+        if self._is_settlement_screen_open():
+            self.ctx.log(f"[体力] ✅ 已核验成功领取奖励（{mult_label}，历练成功界面已弹出）")
+            return True
+        # If 2x failed (e.g. stamina < 60), gracefully fall back to 1x
+        if multiplier == 2 and self._is_reward_modal_open():
+            self.ctx.log("[体力] 双倍领取未生效（可能精力不足 60），尝试自动降级为单倍领取")
+            self.ctx.click_area("stamina_domains", "单倍领奖按钮", wait_sec=0.55)
+            self.ctx.click_area("stamina_domains", "确认领取奖励按钮", wait_sec=2.2)
+            if self._is_settlement_screen_open():
+                self.ctx.log("[体力] ✅ 已降级并成功领取单倍奖励")
                 return True
-
-            # Use calibrated scales icon template to steer horizontally toward beacon
-            beacon = self.ctx.vision.match_template(
-                safe, "reward_beacon_scales.png", threshold=0.55
-            )
-            if beacon.found and beacon.center is not None:
-                dx = beacon.center.x - 960
-                if dx < -110:
-                    self.ctx.controller.key_press("a", hold_sec=0.32)
-                elif dx > 110:
-                    self.ctx.controller.key_press("d", hold_sec=0.32)
-            elif step < 3:
-                self.ctx.controller.key_press("a", hold_sec=0.3)
-            self.ctx.controller.key_press("w", hold_sec=0.45)
-            self.ctx.sleep(0.25)
-
-        self.ctx.controller.key_press("f", hold_sec=0.08)
-        self.ctx.sleep(1.5)
+        self.ctx.log("[体力] ⚠ 未检测到「历练成功」结算界面，领奖可能未成功")
         return False
 
-    def _find_domain_with_scroll(self, target_text: str, list_rect, scroll_axis: str = "none"):
-        """Locate a domain title inside 历练, scrolling vertically or horizontally if needed."""
-        max_scrolls = 0 if scroll_axis == "none" else (5 if scroll_axis == "horizontal" else 3)
-        for attempt in range(max_scrolls + 1):
-            hit = self.ctx.vision.find_text(
-                self.ctx.controller.capture(), list_rect, target_text, lcs_threshold=0.6
-            )
-            if hit.found:
-                return hit
-            if attempt < max_scrolls:
-                ticks = 10 if scroll_axis == "horizontal" else 4
-                for _ in range(ticks):
-                    self.ctx.controller.mouse_wheel(-360, pt=Point(1100, 560))
-                    self.ctx.sleep(0.05)
-                self.ctx.sleep(0.45)
-        return None
+    def _try_press_f_and_verify_modal(self) -> bool:
+        """Press F and confirm the 领取奖励 modal actually opens (retrying with small backstep if overshot)."""
+        self.ctx.controller.key_press("f", hold_sec=0.12)
+        self.ctx.sleep(1.3)
+        if self._is_reward_modal_open():
+            return True
+        # Retry F once in case of brief input drop during movement deceleration
+        self.ctx.controller.key_press("f", hold_sec=0.12)
+        self.ctx.sleep(1.2)
+        if self._is_reward_modal_open():
+            return True
+        # If we stepped slightly past the interact radius, step back gently and press F
+        self.ctx.controller.key_press("s", hold_sec=0.28)
+        self.ctx.sleep(0.25)
+        self.ctx.controller.key_press("f", hold_sec=0.12)
+        self.ctx.sleep(1.3)
+        return self._is_reward_modal_open()
+
+    def _find_reward_beacon_center(self, safe_img: np.ndarray) -> tuple[Point | None, float]:
+        """Locate the post-battle reward beacon universally (scales template OR glowing cyan-white ∞ beacon)."""
+        search_roi = Rect(60, 80, 1860, 720)
+        tmpl = self.ctx.vision.match_template(
+            safe_img, "reward_beacon_scales.png", rect=search_roi, threshold=0.72
+        )
+        if tmpl.found and tmpl.center is not None:
+            return tmpl.center, tmpl.score
+
+        # Universal HSV detector for the glowing blue-lavender/white ∞ reward beacon across ALL 26 domains
+        sub = safe_img[150:660, 120:1800]
+        if sub.size == 0:
+            return None, 0.0
+        hsv = cv2.cvtColor(sub, cv2.COLOR_BGR2HSV)
+        # Distinct bright cyan-violet / periwinkle glow of the floating infinity ribbon & pillar
+        glow = cv2.inRange(hsv, np.array([98, 55, 185]), np.array([142, 235, 255]))
+        kernel = np.ones((7, 7), np.uint8)
+        glow = cv2.morphologyEx(glow, cv2.MORPH_CLOSE, kernel)
+        num_labels, _labels, stats, centroids = cv2.connectedComponentsWithStats(glow)
+        best_pt: Point | None = None
+        best_area = 0
+        for idx in range(1, num_labels):
+            area = int(stats[idx, cv2.CC_STAT_AREA])
+            w = int(stats[idx, cv2.CC_STAT_WIDTH])
+            h = int(stats[idx, cv2.CC_STAT_HEIGHT])
+            if 180 <= area <= 45000 and 18 <= w <= 420 and 18 <= h <= 360:
+                if area > best_area:
+                    best_area = area
+                    cx = int(centroids[idx][0]) + 120
+                    cy = int(centroids[idx][1]) + 150
+                    best_pt = Point(cx, cy)
+        if best_pt is not None:
+            return best_pt, min(0.95, 0.65 + best_area / 20000.0)
+        return None, 0.0
+
+    def _approach_and_open_reward_beacon(self) -> bool:
+        """Strictly pan camera IN PLACE to locate & center the reward beacon FIRST, then walk straight to it."""
+        prompt_area = self.ctx.screen_registry.get_area("battle", "领奖交互提示")
+
+        def _has_prompt(safe_img) -> bool:
+            hits = self.ctx.vision.ocr_rect(safe_img, prompt_area.rect)
+            txt = " ".join(t for t, _, _ in hits)
+            return any(k in txt for k in ("领取", "奖励", "开启", "交互", "互动"))
+
+        def _center_beacon_in_place(tol_px: int = 65, max_turns: int = 6) -> tuple[Point | None, float, bool]:
+            """Fine-aim camera onto the visible beacon IN PLACE (never pressing W while turning)."""
+            last_pt: Point | None = None
+            last_score = 0.0
+            for _ in range(max_turns):
+                if self.ctx.should_stop():
+                    return None, 0.0, False
+                safe_img = mask_uid_region(self.ctx.controller.capture())
+                if self._is_reward_modal_open() or _has_prompt(safe_img):
+                    return last_pt, last_score, True
+                b_pt, b_score = self._find_reward_beacon_center(safe_img)
+                if b_pt is None:
+                    return None, 0.0, False
+                last_pt, last_score = b_pt, b_score
+                err_x = b_pt.x - 960
+                if abs(err_x) <= tol_px:
+                    return b_pt, b_score, False
+                turn_dx = max(-1500, min(1500, int(err_x * 2.6)))
+                self.ctx.controller.move_mouse_relative(dx=turn_dx, dy=0, steps=6)
+                self.ctx.sleep(0.16)
+            return last_pt, last_score, False
+
+        def _scan_360_in_place() -> tuple[Point | None, float, bool]:
+            """Pure in-place 360° camera sweep (ZERO forward movement) until beacon is locked & centered."""
+            for sweep in range(11):
+                if self.ctx.should_stop():
+                    return None, 0.0, False
+                safe_img = mask_uid_region(self.ctx.controller.capture())
+                if self._is_reward_modal_open() or _has_prompt(safe_img):
+                    return Point(960, 540), 1.0, True
+                b_pt, b_score = self._find_reward_beacon_center(safe_img)
+                if b_pt is not None:
+                    self.ctx.log(
+                        f"[体力] 原地旋转第 {sweep} 步发现领奖信标 (x={b_pt.x}, y={b_pt.y}, score={b_score:.2f})，原地对准方向"
+                    )
+                    return _center_beacon_in_place(tol_px=65, max_turns=6)
+                if sweep < 10:
+                    self.ctx.controller.move_mouse_relative(dx=1850, dy=0, steps=10)
+                    self.ctx.sleep(0.24)
+            return None, 0.0, False
+
+        if self._is_reward_modal_open():
+            return True
+
+        # Phase 1: Pure in-place 360° scan & centering (NEVER walk while searching!)
+        b_pt, b_score, at_prompt = _scan_360_in_place()
+        if at_prompt:
+            self.ctx.log("[体力] 领奖信标已在身前，按 F 打开单/双倍领奖面板")
+            if self._try_press_f_and_verify_modal():
+                return True
+        if b_pt is None:
+            # Gently level camera pitch once and retry a clean in-place 360° sweep
+            self.ctx.controller.move_mouse_relative(dx=0, dy=180, steps=5)
+            self.ctx.sleep(0.18)
+            b_pt, b_score, at_prompt = _scan_360_in_place()
+            if at_prompt and self._try_press_f_and_verify_modal():
+                return True
+
+        if b_pt is None:
+            self.ctx.log("[体力] ⚠ 原地 360° 未锁定领奖信标，尝试原地按 F")
+            return self._try_press_f_and_verify_modal()
+
+        self.ctx.log(f"[体力] 已原地对准领奖信标 (x={b_pt.x}, y={b_pt.y})，开始直线前往")
+
+        # Phase 2: Walk strictly along the locked direction; if off-center, stop & re-center IN PLACE first
+        walked_steps = 0
+        rescan_budget = 2
+        for _step in range(24):
+            if self.ctx.should_stop():
+                return False
+            safe = mask_uid_region(self.ctx.controller.capture())
+            if self._is_reward_modal_open():
+                return True
+            if _has_prompt(safe):
+                self.ctx.log("[体力] 检测到「领取奖励」提示，停止前进并按 F 打开领奖面板")
+                if self._try_press_f_and_verify_modal():
+                    return True
+
+            cur_pt, _cur_score = self._find_reward_beacon_center(safe)
+            if cur_pt is not None:
+                if abs(cur_pt.x - 960) > 85:
+                    # Re-aim IN PLACE without walking forward
+                    _pt2, _sc2, prompt_now = _center_beacon_in_place(tol_px=65, max_turns=4)
+                    if prompt_now and self._try_press_f_and_verify_modal():
+                        return True
+                    continue
+                step_hold = 0.44 if cur_pt.y < 340 else 0.24
+                self.ctx.controller.key_press("w", hold_sec=step_hold)
+                walked_steps += 1
+                self.ctx.sleep(0.18)
+                continue
+
+            # Beacon disappeared from ROI: either we arrived right next to it, or need an in-place re-scan
+            if walked_steps >= 3:
+                if self._try_press_f_and_verify_modal():
+                    return True
+            if rescan_budget > 0:
+                rescan_budget -= 1
+                self.ctx.log("[体力] 信标离开视野，停步并原地重新扫描定位")
+                re_pt, _re_sc, re_prompt = _scan_360_in_place()
+                if re_prompt and self._try_press_f_and_verify_modal():
+                    return True
+                if re_pt is not None:
+                    continue
+            break
+
+        return self._try_press_f_and_verify_modal()
 
     @node_from("执行单个目标刷本", status="all_done")
     @operation_node("返回主菜单")

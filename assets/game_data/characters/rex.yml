@@ -1,0 +1,78 @@
+character_id: rex
+name: 雷可司
+title_alias: 监察官 · 电激谐振主C
+tier_rating: T0.5 · 电激体系核心主C
+role: main_dps
+combat_class: 英雄
+faction: 监察署
+reactor_element: electric
+rarity: 5
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 高频电激连斩，配合被动高效触发电激谐振
+heavy_attack:
+  key: lmb
+  hold_sec: 0.42
+  description: 蓄力电弧斩击，补足怒气与破势
+skill:
+  key: e
+  cooldown_sec: 5.5
+  hold_sec: 0.08
+  description: 消耗怒气施放高频电激谐振战技，是核心持续输出手段
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 雷霆裁决爆发，同时直接补充战技所需怒气，实现无缝高频率循环
+dodge:
+  key: shift
+  cooldown_sec: 0.55
+  description: 雷光闪避取消后摇并贴身追击
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 0.9
+  description: 精准化解反击并触发电激追伤
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_electric_domain
+  - skill_hero_domain
+  - gear_rebel_unrest
+  - exp_domain
+favorite_gifts:
+  - silver_pocket_watch
+  - key_intel
+  - honey_gin
+recommended_gear_sets:
+  - 服务与保护 4件套（行装整顿 · 乱党的骚动）——电激谐振输出毕业首选
+  - 生命伪像 4件套（行装整顿 · 滚石的炮火）——通用谐振输出强力备选
+recommended_main_stats:
+  - 4号位：暴击率 / 暴击伤害
+  - 5号位：攻击力%
+  - 6号位：电激属性伤害加成
+  - 副词条优先级：暴击率 = 暴击伤害 > 攻击力% > 谐振/充能效率
+recommended_weapons:
+  - 秩序与罚之谜（5星专属动机 · 电激谐振主C核心专武）
+  - 镜中你我之谜（泛用5星英雄输出替代）
+skill_priority:
+  - 1. 战技（E）= 绝技（Q）优先双拉满（怒气循环与高频谐振爆发）
+  - 2. 普通攻击（LMB）次之
+  - 3. 提升谐振效率的核心被动第一时间手动解锁
+combo_guide: >-
+  电激/谐振体系核心主C：开局先由格林挂电激易伤、劳伦破韧压制或摩戈提供全队谐振暴击，
+  随后切雷可司登场，以「E → 普攻×3 → E」高频触发电激谐振伤害；
+  绝技 Q 好了就放，不仅打出高额电伤，还能瞬间补满怒气继续衔接下一轮 E 连发，全程压制感极强。
+combo_keys:
+  - e
+  - lmb*3
+  - e
+  - q
+  - lmb*3
+recommended_teams:
+  - 标准电激谐振队：雷可司 + 劳伦 + 格林 + 法索 / 库拉蒂
+  - 双拐高配谐振队：雷可司 + 摩戈 + 格林 / 馨西亚二世 + 库拉蒂
+community_notes: 5星电激谐振主C，大招自带怒气回充循环丝滑，成型后在电激与谐振环境下表现极为出色。
+guide_sources: 综合公测社区攻略（B站 / 巴哈姆特 / Gamerch 电激体系配队指南）

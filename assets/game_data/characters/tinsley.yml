@@ -1,0 +1,78 @@
+character_id: tinsley
+name: 汀思黎
+title_alias: 优等生 · 枪炮破韧核心
+tier_rating: T0 · 全能破韧副C
+role: sub_dps
+combat_class: 护卫
+faction: 学院优等生
+reactor_element: silver
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 枪炮形态连射，自带追踪并高速叠加弱点击破层数（上限12层）
+heavy_attack:
+  key: lmb
+  hold_sec: 0.45
+  description: 枪炮蓄力重击，提供高额纯化破势与自身最高约60%减伤
+skill:
+  key: e
+  cooldown_sec: 6.5
+  hold_sec: 0.08
+  description: 展开枪炮形态持续压制削韧，极速击破首领韧性条
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 引爆叠满的12层弱点击破印记，打出直逼五星主C的巨额瞬间爆发
+dodge:
+  key: shift
+  cooldown_sec: 0.6
+  description: 灵巧滑步调整射角
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+  description: 化解并保持枪炮压制节奏
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_silver_domain
+  - skill_guard_domain
+  - gear_galloping_lights
+  - exp_domain
+favorite_gifts:
+  - science_frontier_book
+  - pocket_silver_caliper
+  - silver_pocket_watch
+recommended_gear_sets:
+  - 百年学术积累 4件套（行装整顿 · 飞驰的灯影）——纯化谐振压制毕业首选
+  - 城市的螺丝 4件套（行装整顿 · 狼王的狩猎）——通用战技压制/击破备选
+recommended_main_stats:
+  - 4号位：暴击率 / 暴击伤害
+  - 5号位：攻击力%
+  - 6号位：纯化属性伤害加成 / 绝技充能效率
+  - 副词条优先级：暴击率 = 暴击伤害 > 攻击力% > 充能效率
+recommended_weapons:
+  - 隐密齿轮之谜（专属动机 · 大幅强化破势与爆发引爆伤害）
+  - 繁盛辉光之谜（4星压制过渡优选）
+skill_priority:
+  - 1. 普通攻击（LMB）= 战技（E）优先拉满（枪炮连射与叠层核心）
+  - 2. 绝技（Q）紧随其后（引爆12层弱点击破的核爆伤害）
+  - 3. 枪炮形态减伤与叠层被动务必手动解锁
+combo_guide: >-
+  版本泛用度拉满的T0级全能破韧副C（深渊甚至能单带一队当主C）：
+  切入后立刻按 E 开启枪炮形态（期间自带高额减伤，站撸极稳），利用普攻×4与蓄力重击自带追踪快速叠加弱点击破层数（最高12层），
+  叠满或打进虚弱瞬间开启 Q 一键引爆打出核爆伤害，随后切主C收割或继续站场循环。
+combo_keys:
+  - e
+  - lmb*4
+  - heavy
+  - q
+recommended_teams:
+  - 零氪平民开荒队：主角（侦探）+ 汀思黎 + 梭闪 + 法索
+  - 灰姑娘破韧爆发队：厄什栗·灰姑娘 + 汀思黎 + 馨西亚二世 + 库拉蒂 / 法索
+  - 泛用万能破盾插件：不挑体系，任何缺破韧的队伍皆可直接编入
+community_notes: 社区公认T0级破韧副C兼半主C，枪炮形态自带追踪与高额减伤，开荒与深渊双开花，抽到必练。
+guide_sources: 综合公测社区攻略（B站 / 巴哈姆特 / Gamerch / GachaOwl 强度榜）

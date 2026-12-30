@@ -1,0 +1,74 @@
+character_id: grimm
+name: 格林
+title_alias: 记者 · 电激易伤专辅
+tier_rating: T1 · 电激谐振专拐
+role: support
+combat_class: 证人
+faction: 白银报社
+reactor_element: electric
+rarity: 4
+normal_attack:
+  key: lmb
+  hold_sec: 0.08
+  description: 情报记录轻击
+heavy_attack:
+  key: lmb
+  hold_sec: 0.40
+  description: 闪光灯干扰射击
+skill:
+  key: e
+  cooldown_sec: 7.5
+  hold_sec: 0.08
+  description: 对敌施加高额电激易伤（增加敌人受到的电激伤害），润滑电激队循环
+ultimate:
+  key: q
+  cooldown_sec: 15.0
+  hold_sec: 0.08
+  description: 全场电激增幅领域，大幅抬高雷可司等电系主C的爆发上限
+dodge:
+  key: shift
+  cooldown_sec: 0.6
+  description: 灵巧闪避
+parry_or_ambush:
+  key: rmb
+  cooldown_sec: 1.0
+  description: 化解应急
+execution:
+  key: f
+  cooldown_sec: 2.0
+  description: 破盾处决终结技
+growth_domains:
+  - ascension_electric_domain
+  - skill_witness_domain
+  - gear_galloping_lights
+  - exp_domain
+favorite_gifts:
+  - key_intel
+  - science_frontier_book
+  - vintage_vinyl
+recommended_gear_sets:
+  - 降灵的私语 4件套（行装整顿 · 飞驰的灯影）——谐振支援毕业首选，契合雷可司电激谐振体系
+  - 天生银汤匙 4件套（行装整顿 · 逃犯的计谋）——通用团队增伤替代
+recommended_main_stats:
+  - 4号位：生命值%
+  - 5号位：生命值% / 攻击力%
+  - 6号位：绝技充能效率
+  - 副词条优先级：绝技充能效率 > 生命值% > 攻击力%
+recommended_weapons:
+  - 睡美人之谜（4星专属动机 · 电激专辅优选）
+  - 无声雨之谜（泛用支援过渡）
+skill_priority:
+  - 1. 战技（E 电激易伤）= 绝技（Q 电激增幅）优先升级
+  - 2. 核心电激易伤被动第一时间手动解锁
+  - 3. 普攻可不点
+combo_guide: >-
+  雷可司电激谐振队的专属4星易伤辅助：
+  操作极其简明，每轮雷可司开启高频E/Q爆发前，速切格林「E → Q」给目标挂满电激受到伤害提升与「降灵的私语」4件套增伤，放完秒切雷可司打满电激谐振循环。
+combo_keys:
+  - e
+  - q
+recommended_teams:
+  - 标准电激谐振队：雷可司 + 劳伦 + 格林 + 法索 / 库拉蒂
+  - 双拐电激高配队：雷可司 + 摩戈 + 格林 + 库拉蒂
+community_notes: 雷可司队性价比最高的4星专辅，养成成本低且电激易伤乘区稀缺，电队玩家必练。
+guide_sources: 综合公测社区攻略（Gamerch / 巴哈姆特 / LDPlayer 电激队攻略）
