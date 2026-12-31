@@ -411,13 +411,16 @@ class CoffeeWorkshopTask(Operation):
         pre_frame = self.ctx.controller.capture()
         pre_hits = self.ctx.vision.ocr_text(pre_frame)
         self.ctx.check_redline(pre_frame, ocr_hits=pre_hits)
-        if self._hits_have(pre_hits, ("营业失败", "营业成功", "经营评分")) is not None:
-            exit_btn = self._hits_have(pre_hits, ("退出", "跳过并退出", "跳过"), Rect(500, 880, 920, 1050))
-            if exit_btn is not None:
-                self.ctx.controller.click_rect(exit_btn)
-                self.ctx.sleep(2.2)
-                pre_frame = self.ctx.controller.capture()
-                pre_hits = self.ctx.vision.ocr_text(pre_frame)
+        if (
+            self._hits_have(
+                pre_hits,
+                ("营业失败", "营业成功", "营业完成", "经营评分", "跳过并退出", "点击空白处继续"),
+            )
+            is not None
+        ):
+            self._handle_settlement(pre_frame, force_skip=True)
+            pre_frame = self.ctx.controller.capture()
+            pre_hits = self.ctx.vision.ocr_text(pre_frame)
         g_pre, s_pre = CoffeeQTEAnalyzer.detect_milk_foam_state(
             pre_frame, self.ROI_VERTICAL_QTE_BAR, self.ROI_STEP4_STAR
         )
@@ -699,8 +702,8 @@ class CoffeeWorkshopTask(Operation):
     ) -> np.ndarray:
         """Wait until Order Row 1 finishes fading out / sliding upward before matching Step 1 icons."""
         if expect_new_order:
-            self.ctx.sleep(0.65)
-        deadline = time.monotonic() + (3.2 if expect_new_order else 1.5)
+            self.ctx.sleep(0.38)
+        deadline = time.monotonic() + (2.8 if expect_new_order else 1.4)
         t_start = time.monotonic()
         last_frame = self.ctx.controller.capture_fast()
         stable_streak = 0
@@ -838,18 +841,23 @@ class CoffeeWorkshopTask(Operation):
                     self._handle_settlement(frame)
                     break
 
-                # Step 4: Milk Foam Hold-Balance QTE ('牛奶打发' — OCR or visual golden band + star pointer)
+                # Step 4: Milk Foam Hold-Balance QTE ('牛奶打发' — OCR or verified 2-frame golden band + star)
                 g_range, s_y = CoffeeQTEAnalyzer.detect_milk_foam_state(
                     frame, self.ROI_VERTICAL_QTE_BAR, self.ROI_STEP4_STAR
                 )
-                is_step4 = (
-                    self._hits_have(full_hits, ("牛奶打发", "打发牛奶", "Step4", "Step 4")) is not None
-                    or (
-                        g_range is not None
-                        and s_y is not None
-                        and self._hits_have(full_hits, ("咖啡豆&杯型", "配料选择", "精确火候", "火候控制")) is None
+                gold_band_valid = g_range is not None and (65 <= (g_range[1] - g_range[0]) <= 165)
+                is_step4 = self._hits_have(full_hits, ("牛奶打发", "打发牛奶", "Step4", "Step 4")) is not None
+                if (
+                    not is_step4
+                    and gold_band_valid
+                    and s_y is not None
+                    and self._hits_have(full_hits, ("咖啡豆&杯型", "配料选择", "精确火候", "火候控制")) is None
+                ):
+                    self.ctx.sleep(0.12)
+                    g2, s2 = CoffeeQTEAnalyzer.detect_milk_foam_state(
+                        self.ctx.controller.capture_fast(), self.ROI_VERTICAL_QTE_BAR, self.ROI_STEP4_STAR
                     )
-                )
+                    is_step4 = g2 is not None and (65 <= (g2[1] - g2[0]) <= 165) and s2 is not None
                 if is_step4:
                     self._perform_milk_foam_qte(frame)
                     expect_order_slide = True
@@ -888,14 +896,14 @@ class CoffeeWorkshopTask(Operation):
                         f"{chosen_cup[0]}({chosen_cup[2]:.2f})"
                     )
                     self.ctx.controller.click_rect(bean[1])
-                    self.ctx.sleep(0.22)
+                    self.ctx.sleep(0.16)
                     self.ctx.controller.click_rect(chosen_cup[1])
-                    self.ctx.sleep(0.22)
+                    self.ctx.sleep(0.16)
                     next_btn = self._hits_have(full_hits, ("下一步",), self.ROI_STATION_PANEL)
                     self.ctx.controller.click_rect(next_btn) if next_btn else self.ctx.controller.click(
                         self.PT_NEXT_STEP
                     )
-                    self.ctx.sleep(0.85)
+                    self.ctx.sleep(0.65)
                     continue
 
                 # Step 2: 配料选择 (exclude Slot 2 if it was already matched as a Cup on Step 1!)
@@ -911,12 +919,19 @@ class CoffeeWorkshopTask(Operation):
                     self.ctx.log(f"[咖啡工坊] Step2 匹配配料：{picked_names or ['无额外配料']}")
                     for r in picked_rects:
                         self.ctx.controller.click_rect(r)
-                        self.ctx.sleep(0.22)
+                        self.ctx.sleep(0.16)
                     next_btn = self._hits_have(full_hits, ("下一步", "出品", "完成制作"), self.ROI_STATION_PANEL)
                     self.ctx.controller.click_rect(next_btn) if next_btn else self.ctx.controller.click(
                         self.PT_NEXT_STEP
                     )
-                    self.ctx.sleep(0.95)
+                    # Peak Shift (峰值营业) finishes the cup directly after Step 2 (no Step 3/4),
+                    # so arm order slide-up wait and count the served cup here as well.
+                    if cfg.mode == "peak" and not cup_counted:
+                        cups_this_run += 1
+                        self._cups_served += 1
+                        cup_counted = True
+                    expect_order_slide = True
+                    self.ctx.sleep(0.65 if cfg.mode == "peak" else 0.90)
                     continue
 
                 now_m = time.monotonic()
@@ -930,31 +945,76 @@ class CoffeeWorkshopTask(Operation):
 
         return NodeResult.ok("finished")
 
-    def _handle_settlement(self, frame: np.ndarray) -> None:
+    def _handle_settlement(self, frame: np.ndarray, *, force_skip: bool = False) -> None:
+        """Handle both 1-stage (Daily) and 2-stage (Peak: Rating -> Reward/Exit) settlement screens."""
         cfg = self.ctx.profile.coffee_workshop
-        if self._find_ocr_button(frame, ("点击空白", "营业评价")) is not None:
-            self.ctx.controller.click(Point(960, 920))
-            self.ctx.sleep(1.2)
-            frame = self.ctx.controller.capture()
+        want_claim = cfg.claim_rewards and not force_skip
 
-        if cfg.claim_rewards:
-            claim_btn = self._find_ocr_button(frame, ("领取奖励", "消耗", "领取"))
-            if claim_btn is not None:
-                self.ctx.controller.click_rect(claim_btn)
-                self.ctx.sleep(1.2)
-                post = self.ctx.controller.capture()
-                if not self._check_refill_modal(post):
-                    self._rewards_claimed += 1
+        # Wait briefly for settlement animations/buttons to finish fading in
+        cur_frame = frame
+        for _ in range(5):
+            if self.ctx.should_stop():
+                return
+            hits = self.ctx.vision.ocr_text(cur_frame)
+            if self._hits_have(hits, ("日常营业", "峰值营业"), Rect(60, 60, 520, 180)) is not None:
+                return
+
+            has_stage2_btns = (
+                self._hits_have(
+                    hits,
+                    ("跳过并退出", "领取奖励", "退出结算", "重新挑战", "离开", "退出"),
+                    Rect(400, 860, 1520, 1060),
+                )
+                is not None
+            )
+            has_stage1_continue = (
+                self._hits_have(hits, ("点击空白", "营业评价", "完成订单数量", "完成时间")) is not None
+            )
+
+            # Stage 1 (Peak Shift summary / rating card) -> click blank area to advance to Stage 2
+            if has_stage1_continue and not has_stage2_btns:
+                self.ctx.log("[咖啡工坊] 结算第一阶段（评分汇总），点击继续进入领奖/退出页")
+                self.ctx.controller.click(Point(960, 920))
+                self.ctx.sleep(1.8)
+                cur_frame = self.ctx.controller.capture()
+                continue
+
+            # Buttons still fading in on initial '营业完成' flash -> wait a beat and re-read
+            if not has_stage2_btns:
+                self.ctx.sleep(1.0)
+                cur_frame = self.ctx.controller.capture()
+                continue
+
+            # Stage 2: Claim rewards or zero-cost safe exit
+            if want_claim:
+                claim_btn = self._hits_have(hits, ("领取奖励", "领取"), Rect(900, 860, 1600, 1060))
+                if claim_btn is not None:
+                    self.ctx.controller.click_rect(claim_btn)
+                    self.ctx.sleep(1.6)
+                    post = self.ctx.controller.capture()
+                    if not self._check_refill_modal(post):
+                        self._rewards_claimed += 1
+                        return
+                    # Refill modal cancelled -> fall back to safe exit on next loop pass
+                    want_claim = False
+                    cur_frame = self.ctx.controller.capture()
+                    continue
+
+            skip_btn = self._hits_have(
+                hits, ("跳过并退出", "退出结算", "离开", "退出"), Rect(400, 860, 1100, 1060)
+            )
+            if skip_btn is not None:
+                self.ctx.controller.click_rect(skip_btn)
+                self.ctx.sleep(2.0)
+                cur_frame = self.ctx.controller.capture()
+                post_hits = self.ctx.vision.ocr_text(cur_frame)
+                if self._hits_have(post_hits, ("跳过并退出", "重新挑战", "领取奖励")) is None:
                     return
-                frame = self.ctx.controller.capture()
+                continue
 
-        # Default zero-cost safe exit
-        skip_btn = self._find_ocr_button(frame, ("跳过并退出", "退出结算", "离开", "退出"), Rect(400, 860, 1520, 1060))
-        if skip_btn is not None:
-            self.ctx.controller.click_rect(skip_btn)
-        else:
-            self.ctx.controller.key_press("esc")
-        self.ctx.sleep(1.2)
+            self.ctx.controller.click(Point(960, 920))
+            self.ctx.sleep(1.4)
+            cur_frame = self.ctx.controller.capture()
 
     @node_from(from_name="进入咖啡工坊大厅", status="skip")
     @node_from(from_name="执行营业制作与结算", status="finished")
