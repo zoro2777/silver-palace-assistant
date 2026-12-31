@@ -274,7 +274,7 @@ class ScarletGambitSettings(BaseModel):
     target_runs: int = 1
     claim_rewards: bool = True
     allow_schedule_refill: bool = False
-    max_rounds_per_run: int = 12
+    max_rounds_per_run: int = 20
 
 
 class NotificationSettings(BaseModel):

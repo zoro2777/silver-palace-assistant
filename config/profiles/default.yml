@@ -127,7 +127,7 @@ scarlet_gambit:
   target_runs: 1
   claim_rewards: true
   allow_schedule_refill: false
-  max_rounds_per_run: 12
+  max_rounds_per_run: 20
 notification:
   enabled: false
   webhook_url: ""

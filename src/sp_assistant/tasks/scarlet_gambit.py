@@ -820,7 +820,9 @@ class ScarletGambitTask(Operation):
                 and "出牌" in compact
             ):
                 return True
-            if any(k in compact for k in ("桌边服务", "下一回合", "回合开始", "剩余出牌次数", "点击空白处继续")):
+            if any(
+                k in compact for k in ("桌边服务", "下一回合", "回合开始", "剩余出牌次数", "点击空白处继续", "红藤尽头")
+            ):
                 return True
         return cls.is_final_settlement_screen(full_hits)
 
@@ -1309,10 +1311,16 @@ class ScarletGambitTask(Operation):
                 self.ctx.sleep(5.5)
 
             rounds_played = 0
+            effective_max_rounds = max(20, int(cfg.max_rounds_per_run))
             speed_toggled = False
             skipped_wax_names: set[str] = set()
-            deadline = time.monotonic() + 720.0
-            while time.monotonic() < deadline and rounds_played < cfg.max_rounds_per_run and not self.ctx.should_stop():
+            deadline = time.monotonic() + 1800.0
+            settled = False
+            while (
+                time.monotonic() < deadline
+                and rounds_played < effective_max_rounds
+                and not self.ctx.should_stop()
+            ):
                 self.ctx.wait_if_paused()
                 frame = self.ctx.controller.capture()
                 # Single full-frame OCR per tick (5x faster than repeated OCR calls!)
@@ -1351,19 +1359,23 @@ class ScarletGambitTask(Operation):
                         break
 
                 # Post-final-round Endless Mode choice ('结算' vs '红藤尽头'): click '结算' to finish cleanly
-                settle_choice_btn = _hit(("结算",), Rect(500, 900, 900, 1030))
-                if settle_choice_btn is not None and _hit(("红藤尽头",), Rect(950, 900, 1450, 1030)) is not None:
+                settle_choice_btn = _hit(("结算",), Rect(450, 880, 930, 1045))
+                if (
+                    settle_choice_btn is not None
+                    and _hit(("红藤尽头", "尽头", "无尽"), Rect(940, 880, 1500, 1045)) is not None
+                ):
                     self.ctx.log("[红藤秘弈] 已通关常规最终回合，点击「结算」（不进入无尽「红藤尽头」）")
                     self.ctx.controller.click_rect(settle_choice_btn)
-                    self.ctx.sleep(2.2)
+                    self.ctx.sleep(2.4)
                     continue
 
                 # Settlement screen (end-of-match victory/defeat ONLY; never per-round clear banner!)
                 if self.is_final_settlement_screen(full_hits):
                     self._handle_settlement(frame)
+                    settled = True
                     break
 
-                # Shop ("桌边服务"): buy Informants (知情者) & Drinks first, then Next Round
+                # Shop ("桌边服务"): buy Informants (知情者) & Drinks & Wax Seals first, then Next Round
                 if _hit(("桌边服务", "下一回合")) is not None:
                     self._run_table_service_shopping(full_hits)
                     post_shop_hits = self.ctx.vision.ocr_text(self.ctx.controller.capture())
@@ -1375,9 +1387,16 @@ class ScarletGambitTask(Operation):
                         self.ctx.controller.click_rect(next_round)
                     else:
                         self.ctx.controller.click(self.PT_SHOP_NEXT_ROUND)
-                    rounds_played += 1
                     skipped_wax_names.clear()
                     self.ctx.sleep(2.6)
+                    # Only increment rounds_played when 桌边服务 actually exited (avoid double-counting retries!)
+                    verify_hits = self.ctx.vision.ocr_text(self.ctx.controller.capture())
+                    still_in_shop = any(
+                        "桌边服务" in t.replace(" ", "") or "下一回合" in t.replace(" ", "")
+                        for t, _, _ in verify_hits
+                    )
+                    if not still_in_shop:
+                        rounds_played += 1
                     continue
 
                 # Round start / tutorial confirm
@@ -1514,6 +1533,29 @@ class ScarletGambitTask(Operation):
                 # Click center to advance round banners
                 self.ctx.controller.click(self.PT_ROUND_CONTINUE)
                 self.ctx.sleep(1.2)
+
+            if not settled and not self.ctx.should_stop():
+                reason = "超时(30分钟)" if time.monotonic() >= deadline else f"达到回合上限({rounds_played}/{effective_max_rounds})"
+                self.ctx.log(f"[红藤秘弈] ⚠️ 对局主循环退出（原因：{reason}），尝试检查结算页")
+                end_frame = self.ctx.controller.capture()
+                end_hits = self.ctx.vision.ocr_text(end_frame)
+                end_settle_btn = next(
+                    (
+                        r
+                        for t, _, r in end_hits
+                        if 450 <= r.center.x <= 930
+                        and 880 <= r.center.y <= 1045
+                        and "结算" in t.replace(" ", "")
+                    ),
+                    None,
+                )
+                if end_settle_btn is not None:
+                    self.ctx.controller.click_rect(end_settle_btn)
+                    self.ctx.sleep(2.4)
+                    end_frame = self.ctx.controller.capture()
+                    end_hits = self.ctx.vision.ocr_text(end_frame)
+                if self.is_final_settlement_screen(end_hits):
+                    self._handle_settlement(end_frame)
 
             self._runs_completed += 1
 
