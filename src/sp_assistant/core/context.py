@@ -161,24 +161,71 @@ class SPContext:
         for step in route:
             if self.should_stop():
                 break
-            use_bg = bool(getattr(self.controller, "use_background_messages", False))
-            if step.area.key_shortcut and not (
-                use_bg and step.from_screen == "world" and step.to_screen == "main_menu"
-            ):
-                self.log(f"[路由] {step.from_screen} --(按键 {step.area.key_shortcut})--> {step.to_screen}")
-                self.controller.key_press(step.area.key_shortcut)
-            else:
-                self.log(f"[路由] {step.from_screen} --(点击 {step.area_name})--> {step.to_screen}")
-                self.controller.click_rect(step.area.rect)
             wait_s = self.SCREEN_LOAD_WAIT_SEC.get(step.to_screen, 1.4)
-            self.sleep(wait_s)
-            self.current_screen = step.to_screen
-            if not self.dry_run and not self.should_stop():
+            use_bg = bool(getattr(self.controller, "use_background_messages", False))
+            max_attempts = 1 if self.dry_run else 3
+
+            for attempt in range(1, max_attempts + 1):
+                if self.should_stop():
+                    break
+                # Attempt 1: prefer shortcut (except world->main_menu in BG mode).
+                # Attempt 2 in BG mode: if shortcut didn't transition, try clicking the area rect directly.
+                # Attempt 3: briefly acquire foreground_scope so stubborn UE5 screens always transition.
+                use_shortcut = bool(step.area.key_shortcut) and not (
+                    use_bg and step.from_screen == "world" and step.to_screen == "main_menu"
+                )
+                if attempt == 2 and use_bg and use_shortcut and step.area.rect.width > 0:
+                    use_shortcut = False
+
+                def _perform_step(use_key: bool = use_shortcut, st: RouteStep = step) -> None:
+                    if use_key and st.area.key_shortcut:
+                        self.log(f"[路由] {st.from_screen} --(按键 {st.area.key_shortcut})--> {st.to_screen}")
+                        self.controller.key_press(st.area.key_shortcut)
+                    else:
+                        self.log(f"[路由] {st.from_screen} --(点击 {st.area_name})--> {st.to_screen}")
+                        self.controller.click_rect(st.area.rect)
+
+                if attempt >= 3 and use_bg:
+                    with self.controller.foreground_scope():
+                        _perform_step()
+                else:
+                    _perform_step()
+
+                self.sleep(wait_s if attempt == 1 else max(1.2, wait_s))
+                if self.dry_run or self.should_stop():
+                    self.current_screen = step.to_screen
+                    break
+
+                frame = self.controller.capture()
                 try:
-                    self.check_redline(self.controller.capture())
+                    self.check_redline(frame)
                 except Exception as exc:
                     if "ERR:REDLINE_BLOCKED" in str(exc):
                         raise
+
+                detected, _ = self.screen_registry.detect_screen(frame, self.vision)
+                if detected == step.to_screen:
+                    self.current_screen = step.to_screen
+                    break
+                if detected is not None and detected != step.from_screen:
+                    self.current_screen = detected
+                    break
+                if detected is None:
+                    # Loading transition or screen without unique YAML anchor; avoid blind double-clicking
+                    self.current_screen = step.to_screen
+                    break
+
+                # Still stuck on step.from_screen -> retry!
+                if attempt < max_attempts:
+                    self.log(
+                        f"[路由] 执行「{step.area_name}」后仍停留在 {step.from_screen}，"
+                        f"重试 ({attempt}/{max_attempts - 1})..."
+                    )
+                else:
+                    self.log(
+                        f"[路由] ⚠️ 连续 {max_attempts} 次执行「{step.area_name}」后仍在 {step.from_screen}"
+                    )
+                    self.current_screen = step.from_screen
 
         # In live mode, verify arrival on target_screen (e.g., if a reward modal swallowed ESC)
         if not self.dry_run and target_screen == "main_menu" and not self.should_stop():

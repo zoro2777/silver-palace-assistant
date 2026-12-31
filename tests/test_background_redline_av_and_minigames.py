@@ -51,6 +51,24 @@ def test_background_2d_flag_and_foreground_scope_nesting():
     assert mock_ctrl.fg_scope_entries == 2
 
 
+def test_goto_screen_verifies_transition_and_retries_with_foreground_fallback(monkeypatch):
+    mock_ctrl = MockGameController()
+    mock_ctrl.use_background_messages = True
+    ctx = SPContext(dry_run=False, controller=mock_ctrl)
+    ctx.profile.window.enable_redline_guard = False
+    monkeypatch.setattr(ctx, "sleep", lambda _s: None)
+
+    # Simulate screen detection: starts on main_menu, stays on main_menu for attempts 1 & 2,
+    # then succeeds on attempt 3 (which triggers foreground_scope fallback!).
+    seq = iter(["main_menu", "main_menu", "main_menu", "mail"])
+    monkeypatch.setattr(ctx.screen_registry, "detect_screen", lambda _f, _v: (next(seq), 1.0))
+
+    ctx.goto_screen("mail")
+    assert ctx.current_screen == "mail"
+    assert mock_ctrl.fg_scope_entries == 1
+    assert sum(1 for a in mock_ctrl.actions if a.kind == "click") == 3
+
+
 def test_redline_guard_blocks_payment_gacha_and_evacuates():
     guard = RedlineGuard(enabled=True)
 
