@@ -187,7 +187,11 @@ class SPContext:
 
                 if attempt >= 3 and use_bg:
                     with self.controller.foreground_scope():
-                        _perform_step()
+                        if step.from_screen == "world" and step.to_screen == "main_menu":
+                            self.log("[路由] world --(前台兜底按键 esc)--> main_menu")
+                            self.controller.key_press("esc")
+                        else:
+                            _perform_step()
                 else:
                     _perform_step()
 

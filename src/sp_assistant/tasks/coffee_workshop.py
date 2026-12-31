@@ -7,8 +7,11 @@ Default zero-cost safe settlement: `claim_rewards=False` skips spending 空闲�
 
 from __future__ import annotations
 
+import ctypes
+import sys
 import time
 from collections.abc import Callable
+from ctypes import wintypes
 from dataclasses import dataclass
 
 import cv2
@@ -126,6 +129,115 @@ class CoffeeQTEAnalyzer:
         )
 
 
+    @staticmethod
+    def detect_vertical_target_y(frame: np.ndarray, bar_roi: Rect) -> int:
+        """Locate the bright white horizontal target tick ('精确火候') inside the vertical QTE bar."""
+        fh, fw = frame.shape[:2]
+        x1, y1 = max(0, min(fw, bar_roi.x1)), max(0, min(fh, bar_roi.y1))
+        x2, y2 = max(x1, min(fw, bar_roi.x2)), max(y1, min(fh, bar_roi.y2))
+        col = frame[y1:y2, x1:x2]
+        if col.size == 0:
+            return 450
+        hsv = cv2.cvtColor(col, cv2.COLOR_BGR2HSV)
+        row_v = hsv[:, :, 2].mean(axis=1)
+        row_s = hsv[:, :, 1].mean(axis=1)
+        tick_rows = np.where((row_v > 95) & (row_s < 45))[0]
+        if tick_rows.size > 0:
+            return int(y1 + float(np.median(tick_rows)))
+        return 450
+
+    @staticmethod
+    def detect_vertical_fill_top_y(frame: np.ndarray, bar_roi: Rect) -> int | None:
+        """Locate the top y-coordinate of the colored rising fill inside the vertical QTE bar."""
+        fh, fw = frame.shape[:2]
+        x1, y1 = max(0, min(fw, bar_roi.x1)), max(0, min(fh, bar_roi.y1))
+        x2, y2 = max(x1, min(fw, bar_roi.x2)), max(y1, min(fh, bar_roi.y2))
+        col = frame[y1:y2, x1:x2]
+        if col.size == 0:
+            return None
+        hsv = cv2.cvtColor(col, cv2.COLOR_BGR2HSV)
+        row_v = hsv[:, :, 2].mean(axis=1)
+        row_s = hsv[:, :, 1].mean(axis=1)
+        filled = np.where((row_v > 90) & (row_s > 30))[0]
+        if filled.size < 4:
+            return None
+        return int(y1 + int(filled[0]))
+
+    @staticmethod
+    def detect_milk_foam_state(
+        frame: np.ndarray,
+        bar_roi: Rect,
+        star_roi: Rect,
+    ) -> tuple[tuple[int, int] | None, int | None]:
+        """Detect Step 4 ('牛奶打发') golden target band (top, bottom) and left star pointer y."""
+        if frame is None or frame.size == 0:
+            return None, None
+        fh, fw = frame.shape[:2]
+
+        bx1, by1 = max(0, min(fw, bar_roi.x1)), max(0, min(fh, bar_roi.y1))
+        bx2, by2 = max(bx1, min(fw, bar_roi.x2)), max(by1, min(fh, bar_roi.y2))
+        bar = frame[by1:by2, bx1:bx2]
+        gold_range: tuple[int, int] | None = None
+        if bar.size > 0:
+            hsv = cv2.cvtColor(bar, cv2.COLOR_BGR2HSV)
+            rv = hsv[:, :, 2].mean(axis=1)
+            rs = hsv[:, :, 1].mean(axis=1)
+            rh = hsv[:, :, 0].mean(axis=1)
+            gold_rows = np.where((rv > 130) & (rs > 50) & (rh >= 12) & (rh <= 38))[0]
+            if gold_rows.size >= 20:
+                gold_range = (int(by1 + int(gold_rows[0])), int(by1 + int(gold_rows[-1])))
+
+        sx1, sy1 = max(0, min(fw, star_roi.x1)), max(0, min(fh, star_roi.y1))
+        sx2, sy2 = max(sx1, min(fw, star_roi.x2)), max(sy1, min(fh, star_roi.y2))
+        star_crop = frame[sy1:sy2, sx1:sx2]
+        star_y: int | None = None
+        if star_crop.size > 0:
+            shsv = cv2.cvtColor(star_crop, cv2.COLOR_BGR2HSV)
+            ys, _ = np.where((shsv[:, :, 2] > 235) & (shsv[:, :, 1] < 65))
+            if ys.size >= 15:
+                star_y = int(sy1 + float(np.median(ys)))
+
+        return gold_range, star_y
+
+    @staticmethod
+    def crop_mean_abs_diff(frame_a: np.ndarray, frame_b: np.ndarray, roi: Rect) -> float:
+        """Compute mean absolute pixel difference inside `roi` to detect order slide-up motion."""
+        if frame_a is None or frame_b is None or frame_a.size == 0 or frame_b.size == 0:
+            return 999.0
+        fh = min(frame_a.shape[0], frame_b.shape[0])
+        fw = min(frame_a.shape[1], frame_b.shape[1])
+        x1, y1 = max(0, min(fw, roi.x1)), max(0, min(fh, roi.y1))
+        x2, y2 = max(x1, min(fw, roi.x2)), max(y1, min(fh, roi.y2))
+        if x2 <= x1 or y2 <= y1:
+            return 999.0
+        a = frame_a[y1:y2, x1:x2]
+        b = frame_b[y1:y2, x1:x2]
+        return float(cv2.absdiff(a, b).mean())
+
+    @staticmethod
+    def match_order_icon(slot_bgr: np.ndarray, card_bgr: np.ndarray) -> float:
+        """Self-referential multi-scale BGR template similarity between an order icon and a live station card."""
+        if slot_bgr is None or card_bgr is None or slot_bgr.size == 0 or card_bgr.size == 0:
+            return -1.0
+        ch, cw = card_bgr.shape[:2]
+        if ch < 30 or cw < 30:
+            return -1.0
+        icon = card_bgr[12 : max(13, ch - 9), 10 : max(11, cw - 10)]
+        ih, iw = icon.shape[:2]
+        sh, sw = slot_bgr.shape[:2]
+        best = -1.0
+        for scale in (0.68, 0.75, 0.82, 0.88):
+            th, tw = int(ih * scale), int(iw * scale)
+            if th < 8 or tw < 8 or th >= sh or tw >= sw:
+                continue
+            tpl = cv2.resize(icon, (tw, th), interpolation=cv2.INTER_AREA)
+            res = cv2.matchTemplate(slot_bgr, tpl, cv2.TM_CCOEFF_NORMED)
+            v = float(res.max())
+            if v > best:
+                best = v
+        return best
+
+
 class CoffeeWorkshopTask(Operation):
     """Automated Coffee Workshop (咖啡工坊) barista minigame with zero-cost safe defaults."""
 
@@ -142,6 +254,7 @@ class CoffeeWorkshopTask(Operation):
     PT_START_DAILY = Point(1668, 932)
     PT_START_PEAK = Point(1646, 940)
     PT_NEXT_STEP = Point(1683, 989)
+    PT_HEAT_HOLD_BTN = Point(1728, 896)
     PT_PAUSE_EXIT = Point(192, 985)
     PT_EXIT_SHIFT_CONFIRM = Point(1132, 642)
     PT_LOBBY_EXIT = Point(1845, 60)
@@ -151,8 +264,34 @@ class CoffeeWorkshopTask(Operation):
     ROI_ORDER_PANEL = Rect(40, 120, 560, 660)
     ROI_STATION_PANEL = Rect(1380, 120, 1890, 1040)
     ROI_QTE_BAR = Rect(560, 740, 1360, 880)
+    ROI_VERTICAL_QTE_BAR = Rect(1270, 285, 1286, 785)
+    ROI_STEP4_STAR = Rect(1220, 285, 1265, 785)
+    ROI_ORDER_ROW1 = Rect(50, 192, 556, 312)
     ROI_COUNTER_PROMPT = Rect(940, 460, 1340, 680)
     ROI_REFILL_MODAL = Rect(560, 280, 1360, 780)
+
+    # 1920x1080 live-calibrated Top Active Order (Row 1) icon slots & Right-Panel station card boxes
+    ORDER_ROW1_Y = (192, 312)
+    ORDER_SLOT_XS: tuple[int, ...] = (204, 304, 404, 504)
+    STEP1_BEANS: tuple[tuple[str, Rect], ...] = (
+        ("果香型", Rect(1465, 210, 1555, 315)),
+        ("酒香型", Rect(1609, 210, 1699, 315)),
+        ("木香型", Rect(1753, 210, 1843, 315)),
+    )
+    STEP1_CUPS: tuple[tuple[str, Rect], ...] = (
+        ("小杯", Rect(1465, 436, 1555, 541)),
+        ("中杯", Rect(1609, 436, 1699, 541)),
+        ("大杯", Rect(1753, 436, 1843, 541)),
+    )
+    STEP2_INGREDIENTS: tuple[tuple[str, Rect], ...] = (
+        ("牛奶", Rect(1465, 210, 1555, 315)),
+        ("冰块", Rect(1609, 210, 1699, 315)),
+        ("热水", Rect(1753, 210, 1843, 315)),
+        ("经典香草", Rect(1465, 436, 1555, 541)),
+        ("馥郁榛果", Rect(1609, 436, 1699, 541)),
+        ("琥珀焦糖", Rect(1753, 436, 1843, 541)),
+        ("雪顶", Rect(1465, 662, 1555, 767)),
+    )
 
     def __init__(self, ctx: SPContext) -> None:
         super().__init__(ctx, op_name=self.TASK_NAME)
@@ -268,11 +407,29 @@ class CoffeeWorkshopTask(Operation):
                 self.ctx.controller.key_press("f", hold_sec=0.08)
             return NodeResult.ok("in_lobby")
 
-        # Already inside lobby?
+        # Already inside lobby, actively brewing, or sitting on shift settlement screen?
         pre_frame = self.ctx.controller.capture()
         pre_hits = self.ctx.vision.ocr_text(pre_frame)
         self.ctx.check_redline(pre_frame, ocr_hits=pre_hits)
-        if self._hits_have(pre_hits, ("日常营业", "峰值营业"), Rect(60, 60, 520, 180)) is not None:
+        if self._hits_have(pre_hits, ("营业失败", "营业成功", "经营评分")) is not None:
+            exit_btn = self._hits_have(pre_hits, ("退出", "跳过并退出", "跳过"), Rect(500, 880, 920, 1050))
+            if exit_btn is not None:
+                self.ctx.controller.click_rect(exit_btn)
+                self.ctx.sleep(2.2)
+                pre_frame = self.ctx.controller.capture()
+                pre_hits = self.ctx.vision.ocr_text(pre_frame)
+        g_pre, s_pre = CoffeeQTEAnalyzer.detect_milk_foam_state(
+            pre_frame, self.ROI_VERTICAL_QTE_BAR, self.ROI_STEP4_STAR
+        )
+        if (
+            self._hits_have(pre_hits, ("日常营业", "峰值营业"), Rect(60, 60, 520, 180)) is not None
+            or self._hits_have(
+                pre_hits,
+                ("咖啡豆&杯型", "配料选择", "精确火候", "火候控制", "基础配料选择", "牛奶打发", "打发牛奶", "Step4"),
+            )
+            is not None
+            or (g_pre is not None and s_pre is not None)
+        ):
             return NodeResult.ok("in_lobby")
 
         in_universal_banners = (
@@ -366,6 +523,219 @@ class CoffeeWorkshopTask(Operation):
             return NodeResult.fail("failed_enter_coffee_lobby")
         return NodeResult.ok("in_lobby")
 
+    def _match_best_card(
+        self,
+        frame: np.ndarray,
+        slot_idx: int,
+        candidates: tuple[tuple[str, Rect], ...],
+        *,
+        min_score: float = 0.60,
+    ) -> tuple[str, Rect, float] | None:
+        y1, y2 = self.ORDER_ROW1_Y
+        cx = self.ORDER_SLOT_XS[slot_idx]
+        slot_bgr = frame[y1:y2, max(0, cx - 52) : cx + 52]
+        best_item: tuple[str, Rect, float] | None = None
+        for name, rect in candidates:
+            card_bgr = frame[rect.y1 : rect.y2, rect.x1 : rect.x2]
+            score = CoffeeQTEAnalyzer.match_order_icon(slot_bgr, card_bgr)
+            if best_item is None or score > best_item[2]:
+                best_item = (name, rect, score)
+        if best_item is not None and best_item[2] >= min_score:
+            return best_item
+        return None
+
+    def _perform_vertical_heat_qte(self, initial_frame: np.ndarray) -> bool:
+        """Hold '火候控制' in pure 2D background mode until rising fill hits the '精确火候' white line."""
+        target_y = CoffeeQTEAnalyzer.detect_vertical_target_y(initial_frame, self.ROI_VERTICAL_QTE_BAR)
+        # Compensate ~35ms reaction + frame latency at ~500 px/s rise speed
+        release_y = target_y + 18
+
+        info = self.ctx.controller.get_window_info()
+        if sys.platform != "win32" or info is None or not getattr(self.ctx.controller, "use_background_messages", False):
+            # Fallback for non-Win32 / foreground mode
+            self.ctx.controller.click(self.PT_HEAT_HOLD_BTN, hold_sec=0.70)
+            return True
+
+        prof = self.ctx.controller.get_resolution_profile()
+        cp = prof.to_client_point(self.PT_HEAT_HOLD_BTN)
+        lparam = (cp.y << 16) | (cp.x & 0xFFFF)
+        user32 = ctypes.windll.user32
+        old_pt = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(old_pt))
+        hit_target = False
+        try:
+            user32.SetCursorPos(info.client_left + cp.x, info.client_top + cp.y)
+            user32.SendMessageW(info.hwnd, 0x0006, 1, 0)  # WM_ACTIVATE
+            user32.PostMessageW(info.hwnd, 0x0200, 0, lparam)  # WM_MOUSEMOVE
+            time.sleep(0.06)
+            user32.PostMessageW(info.hwnd, 0x0201, 1, lparam)  # WM_LBUTTONDOWN
+            hold_deadline = time.monotonic() + 2.4
+            while time.monotonic() < hold_deadline and not self.ctx.should_stop():
+                time.sleep(0.025)
+                fi = self.ctx.controller.capture_fast()
+                top_y = CoffeeQTEAnalyzer.detect_vertical_fill_top_y(fi, self.ROI_VERTICAL_QTE_BAR)
+                if top_y is not None and top_y <= release_y:
+                    hit_target = True
+                    break
+            user32.PostMessageW(info.hwnd, 0x0202, 0, lparam)  # WM_LBUTTONUP
+            time.sleep(0.07)
+        finally:
+            user32.SetCursorPos(old_pt.x, old_pt.y)
+        self.ctx.log(
+            f"[咖啡工坊] Step3 火候控制完成（目标线 y={target_y}，命中={'是' if hit_target else '超时释放'}）"
+        )
+        return hit_target
+
+    def _perform_milk_foam_qte(self, initial_frame: np.ndarray) -> bool:
+        """Hold-and-balance '牛奶打发' (Step 4) in pure 2D background mode using inertia-aware PD control.
+
+        Physics (1920x1080 live-calibrated):
+        - Star pointer `✦` accelerates downward under gravity (`y` increases) when released.
+        - Holding `Point(1728, 896)` accelerates `✦` upward (`y` decreases) after ~0.18s inertia lag.
+        - Short taps cannot overcome downward momentum; each press enforces a minimum hold dwell
+          (`>= 0.14s`) and predicts `y + vy * 0.22` into the moving ~105px golden band.
+        """
+        info = self.ctx.controller.get_window_info()
+        if sys.platform != "win32" or info is None or not getattr(self.ctx.controller, "use_background_messages", False):
+            # Foreground / non-Win32 fallback: deliberate medium hold pulses
+            for _ in range(3):
+                self.ctx.controller.click(self.PT_HEAT_HOLD_BTN, hold_sec=0.32)
+                self.ctx.sleep(0.18)
+            return True
+
+        prof = self.ctx.controller.get_resolution_profile()
+        cp = prof.to_client_point(self.PT_HEAT_HOLD_BTN)
+        lparam = (cp.y << 16) | (cp.x & 0xFFFF)
+        user32 = ctypes.windll.user32
+        old_pt = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(old_pt))
+
+        holding = False
+        hold_started_at = 0.0
+        release_started_at = 0.0
+        prev_star_y: int | None = None
+        prev_ts = time.monotonic()
+        vel_y = 0.0  # smoothed px/s (>0 falling down, <0 rising up)
+        miss_frames = 0
+        hold_pulses = 0
+        completed = False
+
+        # Seed initial state
+        init_gold, init_star = CoffeeQTEAnalyzer.detect_milk_foam_state(
+            initial_frame, self.ROI_VERTICAL_QTE_BAR, self.ROI_STEP4_STAR
+        )
+        if init_star is not None:
+            prev_star_y = init_star
+
+        try:
+            user32.SetCursorPos(info.client_left + cp.x, info.client_top + cp.y)
+            user32.SendMessageW(info.hwnd, 0x0006, 1, 0)  # WM_ACTIVATE
+            user32.PostMessageW(info.hwnd, 0x0200, 0, lparam)  # WM_MOUSEMOVE
+            time.sleep(0.04)
+
+            deadline = time.monotonic() + 14.0
+            while time.monotonic() < deadline and not self.ctx.should_stop():
+                now = time.monotonic()
+                fi = self.ctx.controller.capture_fast()
+                gold, star_y = CoffeeQTEAnalyzer.detect_milk_foam_state(
+                    fi, self.ROI_VERTICAL_QTE_BAR, self.ROI_STEP4_STAR
+                )
+                if gold is None:
+                    miss_frames += 1
+                    if miss_frames >= 6:
+                        completed = True
+                        break
+                    time.sleep(0.03)
+                    continue
+                miss_frames = 0
+
+                if star_y is not None:
+                    dt = max(0.015, now - prev_ts)
+                    if prev_star_y is not None:
+                        inst_vy = (star_y - prev_star_y) / dt
+                        vel_y = 0.55 * vel_y + 0.45 * inst_vy
+                    prev_star_y = star_y
+                    prev_ts = now
+
+                    g_top, g_bot = gold
+                    target_y = 0.5 * (g_top + g_bot)
+                    # Lead-compensated predicted position (~0.21s inertia horizon)
+                    pred_y = star_y + vel_y * 0.21
+
+                    if not holding:
+                        # Start holding if star/prediction is below center or near bottom edge
+                        min_rel_ok = (now - release_started_at) >= 0.08
+                        if min_rel_ok and (pred_y > target_y + 8.0 or star_y > g_bot - 16):
+                            user32.PostMessageW(info.hwnd, 0x0201, 1, lparam)  # WM_LBUTTONDOWN
+                            holding = True
+                            hold_started_at = now
+                            hold_pulses += 1
+                    else:
+                        # Enforce deliberate hold (>= 0.14s, never micro-tap!) unless shooting past top edge
+                        held_for = now - hold_started_at
+                        emergency_top = star_y < g_top + 6 and vel_y < -80.0
+                        if emergency_top or (held_for >= 0.14 and (pred_y < target_y - 10.0 or star_y < g_top + 14)):
+                            user32.PostMessageW(info.hwnd, 0x0202, 0, lparam)  # WM_LBUTTONUP
+                            holding = False
+                            release_started_at = now
+
+                time.sleep(0.025)
+        finally:
+            if holding:
+                user32.PostMessageW(info.hwnd, 0x0202, 0, lparam)
+                time.sleep(0.05)
+            user32.SetCursorPos(old_pt.x, old_pt.y)
+
+        self.ctx.log(
+            f"[咖啡工坊] Step4 牛奶打发完成（长按脉冲={hold_pulses} 次，结束={'正常完成' if completed else '超时退出'}）"
+        )
+        return completed
+
+    def _wait_order_row1_stable(
+        self,
+        prev_order_frame: np.ndarray | None,
+        *,
+        expect_new_order: bool,
+    ) -> np.ndarray:
+        """Wait until Order Row 1 finishes fading out / sliding upward before matching Step 1 icons."""
+        if expect_new_order:
+            self.ctx.sleep(0.65)
+        deadline = time.monotonic() + (3.2 if expect_new_order else 1.5)
+        t_start = time.monotonic()
+        last_frame = self.ctx.controller.capture_fast()
+        stable_streak = 0
+        saw_order_change = (not expect_new_order) or (prev_order_frame is None)
+
+        while time.monotonic() < deadline and not self.ctx.should_stop():
+            self.ctx.sleep(0.16)
+            cur = self.ctx.controller.capture_fast()
+
+            # If Step 4 golden bar appeared while waiting after Step 3, bail immediately!
+            g_range, s_y = CoffeeQTEAnalyzer.detect_milk_foam_state(
+                cur, self.ROI_VERTICAL_QTE_BAR, self.ROI_STEP4_STAR
+            )
+            if g_range is not None and s_y is not None:
+                return cur
+
+            if not saw_order_change and prev_order_frame is not None:
+                change_diff = CoffeeQTEAnalyzer.crop_mean_abs_diff(cur, prev_order_frame, self.ROI_ORDER_ROW1)
+                if change_diff >= 6.5 or (time.monotonic() - t_start) >= 1.5:
+                    saw_order_change = True
+
+            motion_diff = CoffeeQTEAnalyzer.crop_mean_abs_diff(cur, last_frame, self.ROI_ORDER_ROW1)
+            last_frame = cur
+            if saw_order_change and motion_diff < 2.8:
+                bean_probe = self._match_best_card(cur, 0, self.STEP1_BEANS, min_score=0.55)
+                if bean_probe is not None:
+                    stable_streak += 1
+                    if stable_streak >= 2:
+                        return cur
+                else:
+                    stable_streak = 0
+            else:
+                stable_streak = 0
+        return last_frame
+
     @node_from(from_name="进入咖啡工坊大厅", status="in_lobby")
     @operation_node(name="执行营业制作与结算")
     def run_coffee_shifts(self) -> NodeResult:
@@ -387,59 +757,174 @@ class CoffeeWorkshopTask(Operation):
                     self._rewards_claimed += 1
                 continue
 
-            # Select daily vs peak tab in 2D background mode
-            tab_pt = self.PT_TAB_PEAK if cfg.mode == "peak" else self.PT_TAB_DAILY
-            self.ctx.controller.click(tab_pt)
-            self.ctx.sleep(0.6)
-            start_pt = self.PT_START_PEAK if cfg.mode == "peak" else self.PT_START_DAILY
-            self.ctx.controller.click(start_pt)
-            self.ctx.sleep(2.5)
+            # Check if already mid-shift (seamless resume!)
+            pre_frame = self.ctx.controller.capture()
+            pre_hits = self.ctx.vision.ocr_text(pre_frame)
+            g_pre, s_pre = CoffeeQTEAnalyzer.detect_milk_foam_state(
+                pre_frame, self.ROI_VERTICAL_QTE_BAR, self.ROI_STEP4_STAR
+            )
+            already_brewing = (
+                self._hits_have(
+                    pre_hits,
+                    ("咖啡豆&杯型", "配料选择", "精确火候", "火候控制", "基础配料选择", "牛奶打发", "打发牛奶", "Step4"),
+                )
+                is not None
+                or (g_pre is not None and s_pre is not None)
+            )
+            if not already_brewing:
+                # Select daily vs peak tab and click 开始制作 with closed-loop verification
+                tab_pt = self.PT_TAB_PEAK if cfg.mode == "peak" else self.PT_TAB_DAILY
+                self.ctx.controller.click(tab_pt)
+                self.ctx.sleep(0.6)
+                start_pt = self.PT_START_PEAK if cfg.mode == "peak" else self.PT_START_DAILY
+                if not self._click_and_verify_transition(
+                    "开始制作",
+                    lambda h, sp=start_pt: (
+                        self._hits_have(h, ("开始制作", "开始营业"), Rect(1450, 840, 1860, 1020)) or sp
+                    ),
+                    lambda h: self._hits_have(h, ("开始制作",), Rect(1450, 840, 1860, 1020)) is None,
+                    max_attempts=4,
+                    wait_sec=2.5,
+                ):
+                    self.ctx.log("[咖啡工坊] ❌ 点击「开始制作」未进入营业界面，跳过本局")
+                    break
+                # Wait for loading screen to finish (up to 12s)
+                for _ in range(12):
+                    if self.ctx.should_stop():
+                        break
+                    lh = self.ctx.vision.ocr_text(self.ctx.controller.capture())
+                    if self._hits_have(lh, ("咖啡豆", "配料选择", "精确火候", "下一步")) is not None:
+                        break
+                    self.ctx.sleep(1.0)
 
-            # Active shift loop (timed / cup-capped)
-            shift_deadline = time.monotonic() + 140.0
+            # Active shift loop (covers up to 4.5-minute full shift)
+            shift_deadline = time.monotonic() + 300.0
             cups_this_run = 0
+            cup_counted = False
+            step1_had_cup = False
+            expect_order_slide = False
+            last_order_frame: np.ndarray | None = None
+            last_unknown_log = 0.0
             while time.monotonic() < shift_deadline and not self.ctx.should_stop():
                 self.ctx.wait_if_paused()
                 frame = self.ctx.controller.capture()
-                self.ctx.check_redline(frame)
+                full_hits = self.ctx.vision.ocr_text(frame)
+                self.ctx.check_redline(frame, ocr_hits=full_hits)
 
                 if self._check_refill_modal(frame):
                     return NodeResult.ok("finished")
 
                 # Check settlement / rating screen
-                if self._find_ocr_button(frame, ("跳过并退出", "领取奖励", "退出结算", "营业评价", "点击空白")) is not None:
+                if (
+                    self._hits_have(
+                        full_hits,
+                        (
+                            "跳过并退出",
+                            "领取奖励",
+                            "退出结算",
+                            "营业评价",
+                            "营业结束",
+                            "营业完成",
+                            "营业成功",
+                            "营业失败",
+                            "经营评分",
+                            "重新挑战",
+                            "再次营业",
+                        ),
+                    )
+                    is not None
+                    or self._hits_have(full_hits, ("退出",), Rect(520, 900, 900, 1050)) is not None
+                ):
                     self._handle_settlement(frame)
                     break
 
-                # Check QTE gauge (heat hold / milk foam golden zone)
-                gauge = CoffeeQTEAnalyzer.analyze_horizontal_bar(frame, self.ROI_QTE_BAR)
-                if gauge.detected:
-                    if gauge.in_target_zone:
-                        self.ctx.controller.key_press("space", hold_sec=0.06)
-                        self.ctx.sleep(0.2)
-                    else:
-                        self.ctx.sleep(0.05)
+                # Step 4: Milk Foam Hold-Balance QTE ('牛奶打发' — OCR or visual golden band + star pointer)
+                g_range, s_y = CoffeeQTEAnalyzer.detect_milk_foam_state(
+                    frame, self.ROI_VERTICAL_QTE_BAR, self.ROI_STEP4_STAR
+                )
+                is_step4 = (
+                    self._hits_have(full_hits, ("牛奶打发", "打发牛奶", "Step4", "Step 4")) is not None
+                    or (
+                        g_range is not None
+                        and s_y is not None
+                        and self._hits_have(full_hits, ("咖啡豆&杯型", "配料选择", "精确火候", "火候控制")) is None
+                    )
+                )
+                if is_step4:
+                    self._perform_milk_foam_qte(frame)
+                    expect_order_slide = True
+                    self.ctx.sleep(0.85)
                     continue
 
-                # Match recipe orders -> click station cards (card sits ~65px above its label) -> click 下一步
-                order_hits = self.ctx.vision.ocr_rect(frame, self.ROI_ORDER_PANEL)
-                station_hits = self.ctx.vision.ocr_rect(frame, self.ROI_STATION_PANEL)
-                clicks = CoffeeRecipeMatcher.plan_clicks(
-                    [t for t, _, _ in order_hits],
-                    [(t, Rect(r.x1, max(150, r.y1 - 80), r.x2, max(210, r.y1 - 20))) for t, _, r in station_hits],
-                )
-                for _key, rect in clicks:
-                    self.ctx.controller.click_rect(rect)
-                    self.ctx.sleep(0.22)
+                # Step 3: Vertical Heat Control QTE ('精确火候' / '火候控制')
+                if self._hits_have(full_hits, ("精确火候", "火候控制")) is not None:
+                    self._perform_vertical_heat_qte(frame)
+                    if not cup_counted:
+                        cups_this_run += 1
+                        self._cups_served += 1
+                        cup_counted = True
+                    expect_order_slide = True
+                    self.ctx.sleep(1.35)
+                    continue
 
-                next_btn = self._find_ocr_button(frame, ("下一步", "出品", "完成制作", "递出"), self.ROI_STATION_PANEL)
-                if next_btn is not None:
-                    self.ctx.controller.click_rect(next_btn)
-                    cups_this_run += 1
-                    self._cups_served += 1
-                    self.ctx.sleep(0.8)
-                else:
-                    self.ctx.sleep(0.35)
+                # Step 1: 咖啡豆 & 杯型 (wait for Row 1 slide-up to settle before matching!)
+                if self._hits_have(full_hits, ("咖啡豆&杯型", "咖啡豆"), Rect(20, 120, 1650, 920)) is not None:
+                    stable_frame = self._wait_order_row1_stable(
+                        last_order_frame, expect_new_order=expect_order_slide
+                    )
+                    expect_order_slide = False
+                    bean = self._match_best_card(stable_frame, 0, self.STEP1_BEANS, min_score=0.52)
+                    cup = self._match_best_card(stable_frame, 1, self.STEP1_CUPS, min_score=0.62)
+                    if bean is None:
+                        # Row 1 may still be empty/transitioning; re-check next tick instead of blind click
+                        self.ctx.sleep(0.3)
+                        continue
+                    last_order_frame = stable_frame
+                    cup_counted = False
+                    step1_had_cup = cup is not None
+                    chosen_cup = cup if cup is not None else (self.STEP1_CUPS[0][0], self.STEP1_CUPS[0][1], 0.0)
+                    self.ctx.log(
+                        f"[咖啡工坊] Step1 匹配订单：{bean[0]}({bean[2]:.2f}) + "
+                        f"{chosen_cup[0]}({chosen_cup[2]:.2f})"
+                    )
+                    self.ctx.controller.click_rect(bean[1])
+                    self.ctx.sleep(0.22)
+                    self.ctx.controller.click_rect(chosen_cup[1])
+                    self.ctx.sleep(0.22)
+                    next_btn = self._hits_have(full_hits, ("下一步",), self.ROI_STATION_PANEL)
+                    self.ctx.controller.click_rect(next_btn) if next_btn else self.ctx.controller.click(
+                        self.PT_NEXT_STEP
+                    )
+                    self.ctx.sleep(0.85)
+                    continue
+
+                # Step 2: 配料选择 (exclude Slot 2 if it was already matched as a Cup on Step 1!)
+                if self._hits_have(full_hits, ("配料选择", "基础配料选择")) is not None:
+                    slot_order = (2, 3) if step1_had_cup else (1, 2, 3)
+                    picked_names: list[str] = []
+                    picked_rects: list[Rect] = []
+                    for s_idx in slot_order:
+                        ing = self._match_best_card(frame, s_idx, self.STEP2_INGREDIENTS, min_score=0.74)
+                        if ing is not None and ing[0] not in picked_names:
+                            picked_names.append(ing[0])
+                            picked_rects.append(ing[1])
+                    self.ctx.log(f"[咖啡工坊] Step2 匹配配料：{picked_names or ['无额外配料']}")
+                    for r in picked_rects:
+                        self.ctx.controller.click_rect(r)
+                        self.ctx.sleep(0.22)
+                    next_btn = self._hits_have(full_hits, ("下一步", "出品", "完成制作"), self.ROI_STATION_PANEL)
+                    self.ctx.controller.click_rect(next_btn) if next_btn else self.ctx.controller.click(
+                        self.PT_NEXT_STEP
+                    )
+                    self.ctx.sleep(0.95)
+                    continue
+
+                now_m = time.monotonic()
+                if now_m - last_unknown_log >= 4.0:
+                    sample_txt = [t for t, _, _ in full_hits if "UID" not in t and "ms" not in t][:8]
+                    self.ctx.log(f"[咖啡工坊] 等待界面过渡：{sample_txt}")
+                    last_unknown_log = now_m
+                self.ctx.sleep(0.45)
 
             self._runs_completed += 1
 
@@ -460,7 +945,8 @@ class CoffeeWorkshopTask(Operation):
                 post = self.ctx.controller.capture()
                 if not self._check_refill_modal(post):
                     self._rewards_claimed += 1
-                return
+                    return
+                frame = self.ctx.controller.capture()
 
         # Default zero-cost safe exit
         skip_btn = self._find_ocr_button(frame, ("跳过并退出", "退出结算", "离开", "退出"), Rect(400, 860, 1520, 1060))

@@ -476,3 +476,49 @@ def test_harbor_gift_catalog_favorites_and_3phase_planner():
     assert ag.auto_buy_purple is False
     assert ag.auto_buy_gold is False
     assert ag.min_coin_reserve == 50000
+
+
+def test_coffee_vertical_qte_milk_foam_and_order_stability():
+    from sp_assistant.tasks.coffee_workshop import CoffeeQTEAnalyzer, CoffeeWorkshopTask
+
+    bar_roi = CoffeeWorkshopTask.ROI_VERTICAL_QTE_BAR
+    star_roi = CoffeeWorkshopTask.ROI_STEP4_STAR
+    row1_roi = CoffeeWorkshopTask.ROI_ORDER_ROW1
+
+    # 1. Step 3 vertical white target tick + rising colored fill detection
+    f3 = np.full((1080, 1920, 3), 20, dtype=np.uint8)
+    f3[446:452, 1270:1286] = (230, 230, 230)  # bright white target line around y=449
+    f3[460:780, 1270:1286] = (40, 160, 220)   # warm colored rising fill starting at y=460
+    assert 445 <= CoffeeQTEAnalyzer.detect_vertical_target_y(f3, bar_roi) <= 452
+    assert CoffeeQTEAnalyzer.detect_vertical_fill_top_y(f3, bar_roi) == 460
+
+    # 2. Step 4 milk-foam golden target band + star pointer detection
+    f4 = np.full((1080, 1920, 3), 20, dtype=np.uint8)
+    # BGR golden-yellow band (H~22, S~180, V~220) at y=360..465
+    f4[360:466, 1270:1286] = (70, 180, 225)
+    # Bright white star pointer around y=410 in x=1230..1250
+    f4[405:416, 1235:1246] = (250, 250, 250)
+    gold_range, star_y = CoffeeQTEAnalyzer.detect_milk_foam_state(f4, bar_roi, star_roi)
+    assert gold_range is not None and 358 <= gold_range[0] <= 362 and 463 <= gold_range[1] <= 467
+    assert star_y is not None and 407 <= star_y <= 413
+
+    # 3. Order Row 1 slide-up stability diff helper
+    f_a = np.full((1080, 1920, 3), 30, dtype=np.uint8)
+    f_b = f_a.copy()
+    assert CoffeeQTEAnalyzer.crop_mean_abs_diff(f_a, f_b, row1_roi) == 0.0
+    f_b[200:300, 160:520] = 150
+    assert CoffeeQTEAnalyzer.crop_mean_abs_diff(f_a, f_b, row1_roi) > 20.0
+
+    # 4. Self-referential BGR order icon matcher distinguishes matching vs non-matching cards
+    card_match = np.zeros((105, 90, 3), dtype=np.uint8)
+    card_match[25:80, 20:70] = (40, 180, 90)
+    card_match[40:65, 35:55] = (220, 220, 220)
+    card_other = np.zeros((105, 90, 3), dtype=np.uint8)
+    card_other[20:85, 25:65] = (200, 60, 40)
+    slot = np.zeros((120, 104, 3), dtype=np.uint8)
+    scaled = cv2.resize(card_match[12:96, 10:80], (56, 67), interpolation=cv2.INTER_AREA)
+    slot[25:92, 24:80] = scaled
+    s_match = CoffeeQTEAnalyzer.match_order_icon(slot, card_match)
+    s_other = CoffeeQTEAnalyzer.match_order_icon(slot, card_other)
+    assert s_match > 0.85
+    assert s_match > s_other + 0.30
