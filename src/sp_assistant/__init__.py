@@ -1,3 +1,3 @@
 """Silver Palace Assistant — non-invasive visual automation suite."""
 
-__version__ = "0.5.2"
+__version__ = "0.5.3"

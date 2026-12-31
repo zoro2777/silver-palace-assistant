@@ -156,13 +156,13 @@ class RunBuildState:
 
     @staticmethod
     def detect_suit_from_text(text: str) -> str | None:
-        if any(k in text for k in ("蔷薇", "红心", "红桃")):
+        if any(k in text for k in ("蔷薇", "玫瑰", "红花", "红心", "红桃")):
             return "H"
-        if any(k in text for k in ("月牙", "弯月", "金月", "方块")):
+        if any(k in text for k in ("月牙", "弯月", "月亮", "新月", "金月", "方块")):
             return "D"
-        if any(k in text for k in ("孔雀", "羽毛", "翠羽", "梅花")):
+        if any(k in text for k in ("羽毛", "孔雀", "翠羽", "羽", "梅花")):
             return "C"
-        if any(k in text for k in ("星", "六芒", "蓝星", "黑桃")):
+        if any(k in text for k in ("雪花", "霜雪", "冰雪", "雪", "星", "六芒", "蓝星", "黑桃")):
             return "S"
         return None
 
@@ -706,18 +706,33 @@ class ScarletGambitTask(Operation):
             cost = cost_candidates[0][1]
 
             # Classify category strictly:
+            # Strip Difficulty VI '宿命' modifier ('无法卖出或摧毁') so Eternal Informants aren't misread as wax_seal!
+            cleaned_joined = joined.replace("无法卖出或摧毁", "").replace("无法卖出", "")
             # 1. Drinks (拉格/饮品) upgrade a hand type ('拉格' or '提升...等级')
-            # 2. Wax seals (火漆印章) modify cards ('火漆'/'印章'/'印记'/'选定传闻'/'转换为')
+            # 2. Wax seals (火漆印章) modify selected cards ('火漆'/'印章'/'印记'/'选定传闻'/'转换为')
             # 3. Informants (知情者) carry rarity badges or passive scoring text ('计分时'/'打出的传闻'/'可信度')
-            if any(k in joined for k in ("拉格", "饮品", "手牌等级", "牌型等级", "升级")) or (
-                "提升" in joined and "等级" in joined
+            if any(k in cleaned_joined for k in ("拉格", "饮品", "手牌等级", "牌型等级", "升级")) or (
+                "提升" in cleaned_joined and "等级" in cleaned_joined
             ):
                 category = "drink"
-            elif any(k in joined for k in ("火漆", "印章", "印记", "选定传闻", "摧毁", "变为", "转换为")):
+            elif any(k in cleaned_joined for k in ("火漆", "印章", "印记", "选定传闻", "转换为")) or (
+                "选定" in cleaned_joined and any(k in cleaned_joined for k in ("摧毁", "变为", "降低", "提升"))
+            ):
                 category = "wax_seal"
             elif any(
-                k in joined
-                for k in ("普通", "罕见", "稀有", "至高", "知情者", "当前可信度", "计分时", "打出的传闻", "可信度")
+                k in cleaned_joined
+                for k in (
+                    "普通",
+                    "罕见",
+                    "稀有",
+                    "至高",
+                    "知情者",
+                    "当前可信度",
+                    "计分时",
+                    "打出的传闻",
+                    "可信度",
+                    "宿命",
+                )
             ):
                 category = "informant"
             else:
@@ -761,6 +776,10 @@ class ScarletGambitTask(Operation):
                 if o.name not in blocked_names
                 and not (informants_full and o.category == "informant")
                 and not (wax_full and o.category == "wax_seal")
+                and not (
+                    o.category == "wax_seal"
+                    and any(k in f"{o.name} {o.description}" for k in ("衰变", "摧毁", "移除", "删除"))
+                )
                 and o.category in ("informant", "drink", "wax_seal")
             ]
             pick = ScarletGambitSolver.choose_shop_purchase(eligible, coins, build_state=self._build)
@@ -812,6 +831,9 @@ class ScarletGambitTask(Operation):
     @classmethod
     def is_in_active_match(cls, full_hits: list[tuple[str, float, Rect]]) -> bool:
         """Return True if the frame is already inside an active Scarlet Gambit match or transition banner."""
+        # Lobby or Level Select (e.g. Difficulty VI room modifier text mentioning '桌边服务' / '红藤尽头') is NOT in-match!
+        if cls.is_in_scarlet_lobby_or_select(full_hits):
+            return False
         for text, _conf, rect in full_hits:
             compact = text.replace(" ", "")
             if (
@@ -820,9 +842,13 @@ class ScarletGambitTask(Operation):
                 and "出牌" in compact
             ):
                 return True
-            if any(
-                k in compact for k in ("桌边服务", "下一回合", "回合开始", "剩余出牌次数", "点击空白处继续", "红藤尽头")
-            ):
+            if 360 <= rect.center.x <= 660 and 195 <= rect.center.y <= 295 and "桌边服务" in compact:
+                return True
+            if 1020 <= rect.center.x <= 1380 and 910 <= rect.center.y <= 1020 and "下一回合" in compact:
+                return True
+            if any(k in compact for k in ("回合开始", "剩余出牌次数", "点击空白处继续")):
+                return True
+            if "红藤尽头" in compact and rect.center.y >= 850:
                 return True
         return cls.is_final_settlement_screen(full_hits)
 
@@ -1376,7 +1402,10 @@ class ScarletGambitTask(Operation):
                     break
 
                 # Shop ("桌边服务"): buy Informants (知情者) & Drinks & Wax Seals first, then Next Round
-                if _hit(("桌边服务", "下一回合")) is not None:
+                if (
+                    _hit(("桌边服务",), Rect(360, 195, 660, 295)) is not None
+                    or _hit(("下一回合",), Rect(1020, 910, 1380, 1020)) is not None
+                ):
                     self._run_table_service_shopping(full_hits)
                     post_shop_hits = self.ctx.vision.ocr_text(self.ctx.controller.capture())
                     next_round = next(

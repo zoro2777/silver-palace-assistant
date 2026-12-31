@@ -259,6 +259,11 @@ def test_scarlet_gambit_poker_solver_and_one_dragon_integration():
     )
 
     # 3d. Chaos (混沌印记 / Stone) card (+50 chips, rankless/suitless) tucks into non-5-card hands automatically
+    assert RunBuildState.detect_suit_from_text("将最多3张选定传闻转换为雪花花色") == "S"
+    assert RunBuildState.detect_suit_from_text("将最多3张选定传闻转换为羽毛花色") == "C"
+    assert RunBuildState.detect_suit_from_text("将最多3张选定传闻转换为月牙花色") == "D"
+    assert RunBuildState.detect_suit_from_text("将最多3张选定传闻转换为蔷薇花色") == "H"
+
     chaos_hand = [
         PlayingCard(10, "H", 0),
         PlayingCard(10, "S", 1),
@@ -345,6 +350,16 @@ def test_scarlet_gambit_poker_solver_and_one_dragon_integration():
         ("继续挑战", 0.99, Rect(1620, 926, 1740, 970)),
     ]
     assert ScarletGambitTask.is_in_scarlet_lobby_or_select(resume_lobby_hits) is True
+    # Difficulty VI level-select room modifier mentions '桌边服务' and '红藤尽头' -> must NOT be misread as in-match!
+    diff6_level_select = [
+        ("红藤秘弈", 1.00, Rect(107, 36, 187, 63)),
+        ("关卡选择", 1.00, Rect(106, 60, 212, 98)),
+        ("红藤尽头", 0.99, Rect(1728, 145, 1815, 172)),
+        ("·桌边服务中会提供带有宿命效果", 0.98, Rect(1464, 296, 1833, 319)),
+        ("开始竞秘", 0.99, Rect(1621, 976, 1715, 1004)),
+    ]
+    assert ScarletGambitTask.is_in_scarlet_lobby_or_select(diff6_level_select) is True
+    assert ScarletGambitTask.is_in_active_match(diff6_level_select) is False
     assert ScarletGambitTask.parse_displayed_difficulty([("难度II", 0.90, Rect(1457, 146, 1522, 171))]) == 2
     assert ScarletGambitTask.parse_displayed_difficulty([("难度3", 0.95, Rect(1457, 146, 1522, 171))]) == 3
 
