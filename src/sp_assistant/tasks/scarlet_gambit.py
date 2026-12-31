@@ -11,7 +11,7 @@ import itertools
 import re
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -1184,6 +1184,73 @@ class ScarletGambitTask(Operation):
 
         return False
 
+    @staticmethod
+    def _hits_have(
+        hits: list[tuple[str, float, Rect]],
+        keywords: tuple[str, ...],
+        roi: Rect | None = None,
+    ) -> Rect | None:
+        for text, _conf, rect in hits:
+            if roi is not None and not (
+                roi.x1 <= rect.center.x <= roi.x2 and roi.y1 <= rect.center.y <= roi.y2
+            ):
+                continue
+            compact = text.replace(" ", "")
+            if any(k in compact for k in keywords):
+                return rect
+        return None
+
+    def _click_and_verify_transition(
+        self,
+        step_name: str,
+        find_target: Callable[[list[tuple[str, float, Rect]]], Point | Rect | None],
+        verify_arrived: Callable[[list[tuple[str, float, Rect]]], bool],
+        *,
+        max_attempts: int = 4,
+        wait_sec: float = 2.0,
+    ) -> bool:
+        """Click a navigation/start button and verify the destination UI actually appeared (auto-retry + FG fallback)."""
+        frame = self.ctx.controller.capture()
+        hits = self.ctx.vision.ocr_text(frame)
+        self.ctx.check_redline(frame, ocr_hits=hits)
+        if verify_arrived(hits):
+            return True
+
+        for attempt in range(1, max_attempts + 1):
+            if self.ctx.should_stop():
+                return False
+            target = find_target(hits)
+            if target is None:
+                self.ctx.sleep(0.8)
+                frame = self.ctx.controller.capture()
+                hits = self.ctx.vision.ocr_text(frame)
+                if verify_arrived(hits):
+                    return True
+                continue
+
+            # On attempts >= 3, briefly acquire foreground_scope in case a specific UE5 screen ignores BG clicks
+            if attempt >= 3 and getattr(self.ctx.controller, "background_2d", False):
+                with self.ctx.controller.foreground_scope():
+                    if isinstance(target, Rect):
+                        self.ctx.controller.click_rect(target)
+                    else:
+                        self.ctx.controller.click(target)
+            else:
+                if isinstance(target, Rect):
+                    self.ctx.controller.click_rect(target)
+                else:
+                    self.ctx.controller.click(target)
+
+            self.ctx.sleep(wait_sec)
+            frame = self.ctx.controller.capture()
+            hits = self.ctx.vision.ocr_text(frame)
+            self.ctx.check_redline(frame, ocr_hits=hits)
+            if verify_arrived(hits):
+                self.ctx.log(f"[红藤秘弈] 已进入「{step_name}」")
+                return True
+            self.ctx.log(f"[红藤秘弈] 点击「{step_name}」后页面未跳转，重试 ({attempt}/{max_attempts})...")
+        return False
+
     @operation_node(name="进入红藤秘弈大厅", is_start=True)
     def enter_scarlet_lobby(self) -> NodeResult:
         cfg = self.ctx.profile.scarlet_gambit
@@ -1208,51 +1275,96 @@ class ScarletGambitTask(Operation):
         if self.is_in_active_match(pre_hits) or self.is_in_scarlet_lobby_or_select(pre_hits):
             return NodeResult.ok("in_lobby")
 
-        self.ctx.goto_screen("main_menu")
-        frame = self.ctx.controller.capture()
-        self.ctx.check_redline(frame)
+        # Allow resuming directly from 城中动向 / 万能事务 / 地图快速移动 without needlessly backing out to main_menu
+        in_universal_banners = (
+            self._hits_have(pre_hits, ("红藤秘弈", "咖啡工坊", "皇家骑术")) is not None
+            and self._hits_have(pre_hits, ("万能事务", "城中动向")) is not None
+        )
+        in_city_trends = self._hits_have(pre_hits, ("万能事务", "城中动向")) is not None
+        in_fast_travel = self._hits_have(pre_hits, ("快速移动", "前往")) is not None
 
-        btn_trends = self._find_ocr_button(frame, ("城中动向",))
-        if btn_trends is not None:
-            self.ctx.controller.click(Point(btn_trends.center.x, max(40, btn_trends.y1 - 18)))
-        else:
-            self.ctx.controller.click(self.PT_CITY_TRENDS)
-        self.ctx.sleep(2.4)
+        if not (in_universal_banners or in_city_trends or in_fast_travel):
+            self.ctx.goto_screen("main_menu")
+            # Step 1: 主菜单 -> 城中动向
+            if not self._click_and_verify_transition(
+                "城中动向",
+                lambda h: (
+                    Point(btn.center.x, max(40, btn.y1 - 18))
+                    if (btn := self._hits_have(h, ("城中动向",))) is not None
+                    else self.PT_CITY_TRENDS
+                ),
+                lambda h: (
+                    self._hits_have(h, ("万能事务", "城中动向")) is not None
+                    and self._hits_have(h, ("同谋", "邮件", "待办事项")) is None
+                ),
+                max_attempts=4,
+                wait_sec=2.0,
+            ):
+                return NodeResult.fail("failed_enter_city_trends")
 
-        frame = self.ctx.controller.capture()
-        self.ctx.check_redline(frame)
-        self.ctx.controller.click(self.PT_UNIVERSAL_AFFAIRS)
-        self.ctx.sleep(2.2)
+        if not (in_universal_banners or in_fast_travel):
+            # Step 2: 城中动向 -> 万能事务
+            if not self._click_and_verify_transition(
+                "万能事务",
+                lambda h: self._hits_have(h, ("万能事务",)) or self.PT_UNIVERSAL_AFFAIRS,
+                lambda h: self._hits_have(h, ("红藤秘弈", "咖啡工坊", "皇家骑术")) is not None,
+                max_attempts=4,
+                wait_sec=2.0,
+            ):
+                return NodeResult.fail("failed_enter_universal_affairs")
 
-        frame = self.ctx.controller.capture()
-        self.ctx.check_redline(frame)
-        btn_sg = self._find_ocr_button(frame, ("红藤秘弈", "红藤"))
-        if btn_sg is not None:
-            self.ctx.controller.click(Point(btn_sg.center.x, max(200, btn_sg.y1 - 120)))
-        else:
-            self.ctx.controller.click(self.PT_SCARLET_BANNER)
-        self.ctx.sleep(2.0)
+        if not in_fast_travel:
+            # Step 3: 万能事务 -> 红藤秘弈（弹出地图传送点）
+            if not self._click_and_verify_transition(
+                "红藤秘弈地图传送",
+                lambda h: (
+                    Point(btn.center.x, max(200, btn.y1 - 120))
+                    if (btn := self._hits_have(h, ("红藤秘弈", "红藤"))) is not None
+                    else self.PT_SCARLET_BANNER
+                ),
+                lambda h: (
+                    self._hits_have(h, ("快速移动", "前往")) is not None
+                    or self.is_in_scarlet_lobby_or_select(h)
+                ),
+                max_attempts=4,
+                wait_sec=2.0,
+            ):
+                return NodeResult.fail("failed_open_scarlet_map_pin")
 
-        # Fast-travel from map pin and walk forward + [F] into Scarlet Gambit lobby
-        frame = self.ctx.controller.capture()
-        btn_tp = self._find_ocr_button(frame, ("快速移动", "前往"))
-        if btn_tp is not None:
-            self.ctx.controller.click_rect(btn_tp)
-        else:
-            self.ctx.controller.click(self.PT_FAST_TRAVEL)
-        self.ctx.sleep(5.0)
+        # Step 4: 地图快速移动 -> 传送至 NPC 附近
+        post_pin_hits = self.ctx.vision.ocr_text(self.ctx.controller.capture())
+        if not self.is_in_scarlet_lobby_or_select(post_pin_hits):
+            if not self._click_and_verify_transition(
+                "快速移动",
+                lambda h: self._hits_have(h, ("快速移动", "前往")) or self.PT_FAST_TRAVEL,
+                lambda h: self._hits_have(h, ("快速移动", "前往")) is None,
+                max_attempts=4,
+                wait_sec=2.2,
+            ):
+                return NodeResult.fail("failed_fast_travel_scarlet")
+            self.ctx.sleep(4.2)
 
-        with self.ctx.controller.foreground_scope():
-            for _ in range(5):
-                if self.ctx.should_stop():
-                    return NodeResult.fail("stopped")
-                frame = self.ctx.controller.capture()
-                if self._find_ocr_button(frame, ("红藤秘弈", "对话", "互动"), self.ROI_INTERACT_PROMPT) is not None:
-                    self.ctx.controller.key_press("f", hold_sec=0.08)
-                    self.ctx.sleep(2.4)
-                    break
-                self.ctx.controller.key_press("w", hold_sec=0.85)
-                self.ctx.sleep(0.35)
+            with self.ctx.controller.foreground_scope():
+                for _ in range(6):
+                    if self.ctx.should_stop():
+                        return NodeResult.fail("stopped")
+                    frame = self.ctx.controller.capture()
+                    hits = self.ctx.vision.ocr_text(frame)
+                    if self.is_in_scarlet_lobby_or_select(hits) or self.is_in_active_match(hits):
+                        break
+                    if self._hits_have(hits, ("红藤秘弈", "对话", "互动"), self.ROI_INTERACT_PROMPT) is not None:
+                        self.ctx.controller.key_press("f", hold_sec=0.08)
+                        self.ctx.sleep(2.4)
+                        post_f = self.ctx.vision.ocr_text(self.ctx.controller.capture())
+                        if self.is_in_scarlet_lobby_or_select(post_f) or self.is_in_active_match(post_f):
+                            break
+                    self.ctx.controller.key_press("w", hold_sec=0.85)
+                    self.ctx.sleep(0.35)
+
+        final_hits = self.ctx.vision.ocr_text(self.ctx.controller.capture())
+        if not (self.is_in_scarlet_lobby_or_select(final_hits) or self.is_in_active_match(final_hits)):
+            self.ctx.log("[红藤秘弈] ❌ 未能确认进入红藤秘弈大厅，中止以免卡死")
+            return NodeResult.fail("failed_enter_scarlet_lobby")
         return NodeResult.ok("in_lobby")
 
     @node_from(from_name="进入红藤秘弈大厅", status="in_lobby")
@@ -1287,54 +1399,60 @@ class ScarletGambitTask(Operation):
                     self._rewards_claimed += 1
                 continue
 
-            # Click Challenge/Resume (if in lobby) -> Level Select -> Begin/Resume (skip if already in match)
+            # Click Challenge/Resume (if in lobby) -> Level Select -> Begin/Resume with transition verification!
             frame = self.ctx.controller.capture()
             init_hits = self.ctx.vision.ocr_text(frame)
             self.ctx.check_redline(frame, ocr_hits=init_hits)
             already_in_match = self.is_in_active_match(init_hits)
             if already_in_match:
                 self.ctx.log(f"[红藤秘弈] 第 {run_idx}/{target_runs} 局：检测到进行中的对局/回合界面，直接无缝接管")
-            if not already_in_match:
-                already_level_select = (
-                    self._find_ocr_button(
-                        frame, ("继续竞秘", "继续对局", "开始竞秘", "开始对局"), Rect(1480, 880, 1860, 1050)
-                    )
+
+            def _is_level_select(h: list[tuple[str, float, Rect]]) -> bool:
+                return (
+                    self._hits_have(h, ("继续竞秘", "继续对局", "开始竞秘", "开始对局"), Rect(1480, 880, 1860, 1050))
                     is not None
-                    or self._find_ocr_button(frame, ("关卡选择",), Rect(40, 45, 320, 130)) is not None
+                    or self._hits_have(h, ("关卡选择",), Rect(40, 45, 320, 130)) is not None
                 )
-                if not already_level_select:
-                    btn_resume = self._find_ocr_button(frame, ("继续挑战",))
-                    btn_chal = btn_resume or self._find_ocr_button(frame, ("开始挑战", "挑战"))
-                    if btn_resume is not None:
-                        self.ctx.log(f"[红藤秘弈] 第 {run_idx}/{target_runs} 局：大厅检测到未完成存档，点击「继续挑战」续接")
-                    (
-                        self.ctx.controller.click_rect(btn_chal)
-                        if btn_chal
-                        else self.ctx.controller.click(self.PT_LOBBY_CHALLENGE)
-                    )
-                    self.ctx.sleep(2.4 if btn_resume is not None else 1.2)
-                    frame = self.ctx.controller.capture()
-                    init_hits = self.ctx.vision.ocr_text(frame)
-                    # Clicking 继续挑战 may jump straight into the active match!
-                    if self.is_in_active_match(init_hits):
-                        already_in_match = True
+
+            if not already_in_match and not _is_level_select(init_hits):
+                if not self._click_and_verify_transition(
+                    "红藤秘弈·挑战",
+                    lambda h: (
+                        self._hits_have(h, ("继续挑战",))
+                        or self._hits_have(h, ("开始挑战", "挑战"), Rect(1480, 860, 1860, 1040))
+                        or self.PT_LOBBY_CHALLENGE
+                    ),
+                    lambda h: _is_level_select(h) or self.is_in_active_match(h),
+                    max_attempts=4,
+                    wait_sec=1.8,
+                ):
+                    self.ctx.log("[红藤秘弈] ❌ 点击大厅「挑战」多次未跳转，跳过本局")
+                    break
+                init_hits = self.ctx.vision.ocr_text(self.ctx.controller.capture())
+                if self.is_in_active_match(init_hits):
+                    already_in_match = True
 
             if not already_in_match:
-                btn_ok = self._find_ocr_button(frame, ("确定",))
-                if btn_ok is not None and btn_ok.y1 > 850:
+                # Dismiss optional bottom tutorial '确定' overlay on level select
+                frame = self.ctx.controller.capture()
+                btn_ok = self._find_ocr_button(frame, ("确定",), Rect(700, 850, 1220, 1050))
+                if btn_ok is not None:
                     self.ctx.controller.click_rect(btn_ok)
                     self.ctx.sleep(1.0)
-                    frame = self.ctx.controller.capture()
                 self.ctx.log(f"[红藤秘弈] 开始第 {run_idx}/{target_runs} 局")
-                btn_begin = self._find_ocr_button(
-                    frame, ("继续竞秘", "继续对局", "开始竞秘", "开始对局", "开始", "进入")
-                )
-                if btn_begin is not None and "继续" in "".join(
-                    t for t, _, _ in self.ctx.vision.ocr_rect(frame, btn_begin)
+                if not self._click_and_verify_transition(
+                    "开始竞秘",
+                    lambda h: (
+                        self._hits_have(h, ("继续竞秘", "继续对局", "开始竞秘", "开始对局"), Rect(1480, 880, 1860, 1050))
+                        or self.PT_LEVEL_BEGIN
+                    ),
+                    lambda h: not _is_level_select(h) and (self.is_in_active_match(h) or not self.is_in_scarlet_lobby_or_select(h)),
+                    max_attempts=4,
+                    wait_sec=3.5,
                 ):
-                    self.ctx.log("[红藤秘弈] 关卡页检测到未完成对局，点击续接")
-                self.ctx.controller.click_rect(btn_begin) if btn_begin else self.ctx.controller.click(self.PT_LEVEL_BEGIN)
-                self.ctx.sleep(5.5)
+                    self.ctx.log("[红藤秘弈] ❌ 点击「开始竞秘」多次未进入牌局，跳过本局")
+                    break
+                self.ctx.sleep(2.0)
 
             rounds_played = 0
             effective_max_rounds = max(20, int(cfg.max_rounds_per_run))
@@ -1383,6 +1501,18 @@ class ScarletGambitTask(Operation):
                         self.ctx.controller.key_press("esc")
                         self.ctx.sleep(0.8)
                         break
+
+                # Self-healing inside main loop: if still on lobby or level-select screen, click to enter instead of stalling
+                if self.is_in_scarlet_lobby_or_select(full_hits):
+                    btn_start = (
+                        _hit(("继续竞秘", "继续对局", "开始竞秘", "开始对局"), Rect(1480, 880, 1860, 1050))
+                        or _hit(("继续挑战", "开始挑战", "挑战"), Rect(1480, 860, 1860, 1040))
+                    )
+                    if btn_start is not None:
+                        self.ctx.log("[红藤秘弈] 检测到仍停留在开始/关卡界面，自动补点进入对局")
+                        self.ctx.controller.click_rect(btn_start)
+                        self.ctx.sleep(2.4)
+                        continue
 
                 # Post-final-round Endless Mode choice ('结算' vs '红藤尽头'): click '结算' to finish cleanly
                 settle_choice_btn = _hit(("结算",), Rect(450, 880, 930, 1045))

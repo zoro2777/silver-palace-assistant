@@ -8,6 +8,7 @@ Default zero-cost safe settlement: `claim_rewards=False` skips spending 空闲�
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import cv2
@@ -183,6 +184,69 @@ class CoffeeWorkshopTask(Operation):
                 return True
         return False
 
+    @staticmethod
+    def _hits_have(
+        hits: list[tuple[str, float, Rect]],
+        keywords: tuple[str, ...],
+        roi: Rect | None = None,
+    ) -> Rect | None:
+        for text, _conf, rect in hits:
+            if roi is not None and not (
+                roi.x1 <= rect.center.x <= roi.x2 and roi.y1 <= rect.center.y <= roi.y2
+            ):
+                continue
+            compact = text.replace(" ", "")
+            if any(k in compact for k in keywords):
+                return rect
+        return None
+
+    def _click_and_verify_transition(
+        self,
+        step_name: str,
+        find_target: Callable[[list[tuple[str, float, Rect]]], Point | Rect | None],
+        verify_arrived: Callable[[list[tuple[str, float, Rect]]], bool],
+        *,
+        max_attempts: int = 4,
+        wait_sec: float = 2.0,
+    ) -> bool:
+        frame = self.ctx.controller.capture()
+        hits = self.ctx.vision.ocr_text(frame)
+        self.ctx.check_redline(frame, ocr_hits=hits)
+        if verify_arrived(hits):
+            return True
+
+        for attempt in range(1, max_attempts + 1):
+            if self.ctx.should_stop():
+                return False
+            target = find_target(hits)
+            if target is None:
+                self.ctx.sleep(0.8)
+                frame = self.ctx.controller.capture()
+                hits = self.ctx.vision.ocr_text(frame)
+                if verify_arrived(hits):
+                    return True
+                continue
+            if attempt >= 3 and getattr(self.ctx.controller, "background_2d", False):
+                with self.ctx.controller.foreground_scope():
+                    if isinstance(target, Rect):
+                        self.ctx.controller.click_rect(target)
+                    else:
+                        self.ctx.controller.click(target)
+            else:
+                if isinstance(target, Rect):
+                    self.ctx.controller.click_rect(target)
+                else:
+                    self.ctx.controller.click(target)
+            self.ctx.sleep(wait_sec)
+            frame = self.ctx.controller.capture()
+            hits = self.ctx.vision.ocr_text(frame)
+            self.ctx.check_redline(frame, ocr_hits=hits)
+            if verify_arrived(hits):
+                self.ctx.log(f"[咖啡工坊] 已进入「{step_name}」")
+                return True
+            self.ctx.log(f"[咖啡工坊] 点击「{step_name}」后页面未跳转，重试 ({attempt}/{max_attempts})...")
+        return False
+
     @operation_node(name="进入咖啡工坊大厅", is_start=True)
     def enter_coffee_lobby(self) -> NodeResult:
         cfg = self.ctx.profile.coffee_workshop
@@ -206,48 +270,89 @@ class CoffeeWorkshopTask(Operation):
 
         # Already inside lobby?
         pre_frame = self.ctx.controller.capture()
-        self.ctx.check_redline(pre_frame)
-        if self._find_ocr_button(pre_frame, ("日常营业", "峰值营业"), Rect(60, 60, 520, 180)) is not None:
+        pre_hits = self.ctx.vision.ocr_text(pre_frame)
+        self.ctx.check_redline(pre_frame, ocr_hits=pre_hits)
+        if self._hits_have(pre_hits, ("日常营业", "峰值营业"), Rect(60, 60, 520, 180)) is not None:
             return NodeResult.ok("in_lobby")
 
-        self.ctx.goto_screen("main_menu")
-        frame = self.ctx.controller.capture()
-        self.ctx.check_redline(frame)
+        in_universal_banners = (
+            self._hits_have(pre_hits, ("咖啡工坊", "红藤秘弈", "皇家骑术")) is not None
+            and self._hits_have(pre_hits, ("万能事务", "城中动向")) is not None
+        )
+        in_city_trends = self._hits_have(pre_hits, ("万能事务", "城中动向")) is not None
+        in_fast_travel = self._hits_have(pre_hits, ("快速移动", "前往")) is not None
 
-        # Navigate ESC -> 城中动向 -> 万能事务 -> 咖啡工坊 -> 快速移动
-        btn_trends = self._find_ocr_button(frame, ("城中动向",))
-        self.ctx.controller.click_rect(btn_trends) if btn_trends else self.ctx.controller.click(self.PT_CITY_TRENDS)
-        self.ctx.sleep(1.5)
+        if not (in_universal_banners or in_city_trends or in_fast_travel):
+            self.ctx.goto_screen("main_menu")
+            if not self._click_and_verify_transition(
+                "城中动向",
+                lambda h: (
+                    Point(btn.center.x, max(40, btn.y1 - 18))
+                    if (btn := self._hits_have(h, ("城中动向",))) is not None
+                    else self.PT_CITY_TRENDS
+                ),
+                lambda h: (
+                    self._hits_have(h, ("万能事务", "城中动向")) is not None
+                    and self._hits_have(h, ("同谋", "邮件", "待办事项")) is None
+                ),
+                max_attempts=4,
+                wait_sec=2.0,
+            ):
+                return NodeResult.fail("failed_enter_city_trends")
 
-        frame = self.ctx.controller.capture()
-        self.ctx.check_redline(frame)
-        btn_affairs = self._find_ocr_button(frame, ("万能事务",))
-        self.ctx.controller.click_rect(btn_affairs) if btn_affairs else self.ctx.controller.click(self.PT_UNIVERSAL_AFFAIRS)
-        self.ctx.sleep(1.5)
+        if not (in_universal_banners or in_fast_travel):
+            if not self._click_and_verify_transition(
+                "万能事务",
+                lambda h: self._hits_have(h, ("万能事务",)) or self.PT_UNIVERSAL_AFFAIRS,
+                lambda h: self._hits_have(h, ("咖啡工坊", "红藤秘弈", "皇家骑术")) is not None,
+                max_attempts=4,
+                wait_sec=2.0,
+            ):
+                return NodeResult.fail("failed_enter_universal_affairs")
 
-        frame = self.ctx.controller.capture()
-        self.ctx.check_redline(frame)
-        btn_coffee = self._find_ocr_button(frame, ("咖啡工坊",))
-        self.ctx.controller.click_rect(btn_coffee) if btn_coffee else self.ctx.controller.click(self.PT_COFFEE_BANNER)
-        self.ctx.sleep(1.5)
+        if not in_fast_travel:
+            if not self._click_and_verify_transition(
+                "咖啡工坊地图传送",
+                lambda h: (
+                    Point(btn.center.x, max(200, btn.y1 - 120))
+                    if (btn := self._hits_have(h, ("咖啡工坊",))) is not None
+                    else self.PT_COFFEE_BANNER
+                ),
+                lambda h: (
+                    self._hits_have(h, ("快速移动", "前往")) is not None
+                    or self._hits_have(h, ("日常营业", "峰值营业"), Rect(60, 60, 520, 180)) is not None
+                ),
+                max_attempts=4,
+                wait_sec=2.0,
+            ):
+                return NodeResult.fail("failed_open_coffee_map_pin")
 
-        frame = self.ctx.controller.capture()
-        btn_tp = self._find_ocr_button(frame, ("快速移动", "前往"))
-        self.ctx.controller.click_rect(btn_tp) if btn_tp else self.ctx.controller.click(self.PT_FAST_TRAVEL)
-        self.ctx.sleep(4.5)
+        post_pin_hits = self.ctx.vision.ocr_text(self.ctx.controller.capture())
+        if self._hits_have(post_pin_hits, ("日常营业", "峰值营业"), Rect(60, 60, 520, 180)) is None:
+            if not self._click_and_verify_transition(
+                "快速移动",
+                lambda h: self._hits_have(h, ("快速移动", "前往")) or self.PT_FAST_TRAVEL,
+                lambda h: self._hits_have(h, ("快速移动", "前往")) is None,
+                max_attempts=4,
+                wait_sec=2.2,
+            ):
+                return NodeResult.fail("failed_fast_travel_coffee")
+            self.ctx.sleep(4.2)
 
-        # Brief 3D foreground scope: walk forward to counter and press [F]
-        with self.ctx.controller.foreground_scope():
-            for _ in range(4):
-                if self.ctx.should_stop():
-                    return NodeResult.fail("stopped")
-                frame = self.ctx.controller.capture()
-                if self._find_ocr_button(frame, ("咖啡工坊",), self.ROI_COUNTER_PROMPT) is not None:
-                    self.ctx.controller.key_press("f", hold_sec=0.08)
-                    self.ctx.sleep(2.2)
-                    break
-                self.ctx.controller.key_press("w", hold_sec=0.85)
-                self.ctx.sleep(0.35)
+            # Brief 3D foreground scope: walk forward to counter and press [F]
+            with self.ctx.controller.foreground_scope():
+                for _ in range(5):
+                    if self.ctx.should_stop():
+                        return NodeResult.fail("stopped")
+                    frame = self.ctx.controller.capture()
+                    if self._find_ocr_button(frame, ("日常营业", "峰值营业"), Rect(60, 60, 520, 180)) is not None:
+                        break
+                    if self._find_ocr_button(frame, ("咖啡工坊",), self.ROI_COUNTER_PROMPT) is not None:
+                        self.ctx.controller.key_press("f", hold_sec=0.08)
+                        self.ctx.sleep(2.2)
+                        break
+                    self.ctx.controller.key_press("w", hold_sec=0.85)
+                    self.ctx.sleep(0.35)
 
         # Dismiss first-time rules modal if present
         frame = self.ctx.controller.capture()
@@ -255,6 +360,10 @@ class CoffeeWorkshopTask(Operation):
             self.ctx.controller.click(self.PT_RULES_CLOSE)
             self.ctx.sleep(0.6)
 
+        final_hits = self.ctx.vision.ocr_text(self.ctx.controller.capture())
+        if self._hits_have(final_hits, ("日常营业", "峰值营业", "开始制作"), Rect(60, 60, 1860, 1020)) is None:
+            self.ctx.log("[咖啡工坊] ❌ 未能确认进入咖啡工坊大厅，中止以免卡死")
+            return NodeResult.fail("failed_enter_coffee_lobby")
         return NodeResult.ok("in_lobby")
 
     @node_from(from_name="进入咖啡工坊大厅", status="in_lobby")
