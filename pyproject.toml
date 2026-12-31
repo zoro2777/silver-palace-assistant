@@ -1,6 +1,6 @@
 [project]
 name = "silver-palace-assistant"
-version = "0.5.3"
+version = "0.5.4"
 description = "白银之城（Silver Palace）非侵入式视觉自动化日常/周常助手（1080p 基准 · 社区排轴自动战斗 · PySide6 Fluent GUI）"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
