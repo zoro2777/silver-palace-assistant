@@ -92,6 +92,12 @@ class HilbertHotelTask(Operation):
     SHOP_BACK_POINT = Point(65, 66)
     # Start x at 1646 (to the right of the circular coin icon) so OCR never reads the coin icon as '9'/'0'
     SHOP_CURRENCY_RECT = Rect(1646, 36, 1765, 88)
+    # Post-Boss 12/12 '住宿激励' (Stamina Revelation) calibrated 1080p ROIs & fallback buttons
+    REVELATION_STAMINA_RECT = Rect(1660, 32, 1900, 92)
+    REVELATION_TITLE_RECT = Rect(440, 240, 860, 340)
+    REVELATION_GIVEUP_POINT = Point(618, 761)
+    REVELATION_1X_POINT = Point(960, 760)
+    REVELATION_2X_POINT = Point(1310, 760)
     # 3000-point Weekly Reward (每周报酬) milestone columns at 1080p: 500, 1000, 1500, 2000, 2500, 3000
     WEEKLY_REWARD_MILESTONES: tuple[tuple[int, Point], ...] = (
         (500, Point(595, 490)),
@@ -410,11 +416,18 @@ class HilbertHotelTask(Operation):
                 "击败",
                 "首领",
                 "补给",
+                "交互后结算",
+                "结算本局",
+                "消耗精力",
             )
         ):
             cur_r = max(1, int(prog_match.group(1)))
             tot_r = max(cur_r, int(prog_match.group(2)))
             return "in_room", cur_r, tot_r
+
+        # Post-boss 12/12 '住宿激励' modal already open on screen
+        if self._is_on_stamina_revelation_modal(safe_img):
+            return "in_room", 12, 12
 
         # Catalyst / Concierge / Souvenir card selection screen inside an active run
         if any(k in top_joined for k in ("催化剂", "礼宾卡", "纪念品")):
@@ -687,7 +700,10 @@ class HilbertHotelTask(Operation):
         return False
 
     def _is_hotel_settled(self, safe_img: np.ndarray) -> bool:
-        """Detect final victory / run-end settlement screen (退房离店 / 通关 / 住宿完成 / 住宿中止 + 退出)."""
+        """Detect final victory / run-end settlement screen (never falsely triggered by 3D '退房离店' door label)."""
+        bot_right = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe_img, Rect(1700, 900, 1915, 1065)))
+        if any(k in bot_right for k in ("冲刺", "跳跃", "缓行", "奔跑")):
+            return False
         top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe_img, Rect(740, 25, 1180, 140)))
         bot = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe_img, Rect(680, 945, 1240, 1030)))
         return any(k in top for k in ("退房离店", "住宿完成", "住宿中止", "通关", "结算", "探索结束")) or (
@@ -2037,9 +2053,15 @@ class HilbertHotelTask(Operation):
         if self._is_hotel_settled(safe0):
             return "settled", False
 
-        top0 = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe0, Rect(40, 35, 380, 345)))
+        top0 = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe0, Rect(40, 35, 380, 355)))
         room_label_hits = self.ctx.vision.ocr_rect(safe0, DEFAULT_LABEL_ROI)
         room_labels = " ".join(t for t, _, r in room_label_hits if not (r.x2 < 360 and r.y2 < 360))
+
+        # Fast-path 0: Post-Boss 12/12 checkout room ('交互后结算本局' / '退房离店' / '住宿激励' / open modal)
+        if self._is_on_stamina_revelation_modal(safe0) or self._is_post_boss_checkout_room(top0, room_labels):
+            self._handle_post_boss_checkout_room()
+            self._rooms_cleared += 1
+            return "settled", False
 
         # IMPORTANT: Supply Shop rooms ALREADY display "选择一扇门进入下一房间" on entry!
         # Always check for Supply Shop interior labels BEFORE the "选择一扇门" already-cleared fast-path!
@@ -2098,7 +2120,18 @@ class HilbertHotelTask(Operation):
             self._handle_card_selection_screens(preferred_catalysts)
             self._rooms_cleared += 1
             safe_imm_end = mask_uid_region(self.ctx.controller.capture())
-            return ("settled" if self._is_hotel_settled(safe_imm_end) else "cleared"), False
+            if self._is_hotel_settled(safe_imm_end):
+                return "settled", False
+            imm_top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe_imm_end, Rect(40, 35, 380, 345)))
+            imm_lbls = " ".join(
+                t
+                for t, _, r in self.ctx.vision.ocr_rect(safe_imm_end, DEFAULT_LABEL_ROI)
+                if not (r.x2 < 360 and r.y2 < 360)
+            )
+            if self._is_post_boss_checkout_room(imm_top, imm_lbls):
+                self._handle_post_boss_checkout_room()
+                return "settled", False
+            return "cleared", False
 
         # Detect if this room is a Random Event room ("与目标交互后进行随机事件")
         # IMPORTANT: Do NOT misclassify "与目标交互开启战斗/首领" (e.g. 12/12 Boss room) as a Random Event!
@@ -2144,7 +2177,18 @@ class HilbertHotelTask(Operation):
                 self._handle_card_selection_screens(preferred_catalysts)
                 self._rooms_cleared += 1
                 safe_boss_end = mask_uid_region(self.ctx.controller.capture())
-                return ("settled" if self._is_hotel_settled(safe_boss_end) else "cleared"), False
+                if self._is_hotel_settled(safe_boss_end):
+                    return "settled", False
+                boss_top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe_boss_end, Rect(40, 35, 380, 345)))
+                boss_lbls = " ".join(
+                    t
+                    for t, _, r in self.ctx.vision.ocr_rect(safe_boss_end, DEFAULT_LABEL_ROI)
+                    if not (r.x2 < 360 and r.y2 < 360)
+                )
+                if self._is_post_boss_checkout_room(boss_top, boss_lbls):
+                    self._handle_post_boss_checkout_room()
+                    return "settled", False
+                return "cleared", False
 
         # Walk toward room center with 50Hz [F] brake + instant visual enemy detection
         need_combat = False
@@ -2158,7 +2202,11 @@ class HilbertHotelTask(Operation):
             if self._handle_card_selection_screens(preferred_catalysts) > 0:
                 continue
 
-            top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 345)))
+            top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 355)))
+            if self._is_on_stamina_revelation_modal(safe) or self._is_post_boss_checkout_room(top, ""):
+                self._handle_post_boss_checkout_room()
+                self._rooms_cleared += 1
+                return "settled", inside_shop_done
             if "选择一扇门" in top:
                 self._rooms_cleared += 1
                 return "cleared", inside_shop_done
@@ -2169,8 +2217,12 @@ class HilbertHotelTask(Operation):
                 need_combat = True
                 break
 
-            # Re-check if supply shop labels entered view after stepping in
+            # Re-check if supply shop / post-boss checkout labels entered view after stepping in
             mid_labels = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(120, 60, 1800, 560)))
+            if self._is_post_boss_checkout_room(top, mid_labels):
+                self._handle_post_boss_checkout_room()
+                self._rooms_cleared += 1
+                return "settled", inside_shop_done
             if not inside_shop_done and ("恢复生命" in mid_labels or "回复生命" in mid_labels):
                 self._handle_supply_shop_room(preferred_catalysts)
                 inside_shop_done = True
@@ -2206,7 +2258,11 @@ class HilbertHotelTask(Operation):
                     break
                 self.ctx.sleep(1.3)
                 post_f = mask_uid_region(self.ctx.controller.capture())
-                post_top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(post_f, Rect(40, 35, 380, 345)))
+                if self._is_on_stamina_revelation_modal(post_f):
+                    self._handle_post_boss_checkout_room()
+                    self._rooms_cleared += 1
+                    return "settled", inside_shop_done
+                post_top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(post_f, Rect(40, 35, 380, 355)))
                 if self._is_active_combat_objective(post_top) or self.detect_active_combat_visual(post_f):
                     need_combat = True
                     break
@@ -2234,6 +2290,190 @@ class HilbertHotelTask(Operation):
         self._rooms_cleared += 1
         safe_end = mask_uid_region(self.ctx.controller.capture())
         return ("settled" if self._is_hotel_settled(safe_end) else "cleared"), inside_shop_done
+
+    def _is_on_stamina_revelation_modal(self, safe_img: np.ndarray) -> bool:
+        """Detect whether the 12/12 post-boss '住宿激励' (stamina reward) modal is currently open."""
+        title = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe_img, self.REVELATION_TITLE_RECT))
+        if "住宿激励" in title:
+            return True
+        bar = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe_img, Rect(520, 710, 1460, 815)))
+        return "单倍领取" in bar or "双倍领取" in bar
+
+    @staticmethod
+    def parse_stamina_revelation_modal(
+        hits: list[tuple[str, float, Rect]],
+    ) -> tuple[int | None, int, int, Point | None, Point | None, Point | None]:
+        """Parse (cur_stamina, cost_1x, cost_2x, pt_giveup, pt_1x, pt_2x) from 住宿激励 modal OCR hits."""
+        cur_stamina: int | None = None
+        cost_1x = 60
+        cost_2x = 120
+        pt_giveup: Point | None = None
+        pt_1x: Point | None = None
+        pt_2x: Point | None = None
+        for txt, _c, rect in hits:
+            cleaned = txt.replace(" ", "").strip()
+            # Top-right stamina balance, e.g. '21/240+'
+            if rect.x1 >= 1640 and rect.y2 <= 105:
+                m_st = re.search(r"(\d+)\s*/\s*(\d+)", cleaned)
+                if m_st:
+                    cur_stamina = int(m_st.group(1))
+            # Bottom action bar (y=700..820)
+            if 690 <= rect.center.y <= 830:
+                if "放弃" in cleaned:
+                    pt_giveup = rect.center
+                elif "单倍" in cleaned:
+                    pt_1x = rect.center
+                elif "双倍" in cleaned:
+                    pt_2x = rect.center
+                else:
+                    m_cost = re.search(r"[xX×](\d+)", cleaned)
+                    if m_cost:
+                        val = int(m_cost.group(1))
+                        if rect.center.x < 1100 and 10 <= val <= 200:
+                            cost_1x = val
+                        elif rect.center.x >= 1100 and 20 <= val <= 300:
+                            cost_2x = val
+        return cur_stamina, cost_1x, cost_2x, pt_giveup, pt_1x, pt_2x
+
+    def _resolve_stamina_revelation_modal(self) -> str:
+        """Handle the open '住宿激励' modal: claim 2x/1x if enabled & stamina is sufficient, else click '放弃'.
+
+        Never triggers crystal refill. Returns 'claimed_2x' | 'claimed_1x' | 'skipped_low_stamina' | 'skipped_disabled'.
+        """
+        cfg = self.ctx.profile.hilbert_hotel
+        safe = mask_uid_region(self.ctx.controller.capture())
+        hits = self.ctx.vision.ocr_rect(safe, Rect(440, 30, 1900, 840))
+        cur_stamina, cost_1x, cost_2x, pt_giveup, pt_1x, pt_2x = self.parse_stamina_revelation_modal(hits)
+        giveup_pt = pt_giveup or self.REVELATION_GIVEUP_POINT
+        claim_1x_pt = pt_1x or self.REVELATION_1X_POINT
+        claim_2x_pt = pt_2x or self.REVELATION_2X_POINT
+
+        outcome = "skipped_disabled"
+        if not getattr(cfg, "claim_stamina_revelation", False):
+            self.ctx.log("[旅馆] 未开启「消耗精力领取住宿激励」，点击「放弃」关闭弹窗")
+            self.ctx.controller.click(giveup_pt)
+            self.ctx.sleep(0.9)
+        elif cur_stamina is None:
+            self.ctx.log("[旅馆] 未能识别当前精力数值，为安全起见点击「放弃」跳过住宿激励")
+            self.ctx.controller.click(giveup_pt)
+            self.ctx.sleep(0.9)
+            outcome = "skipped_low_stamina"
+        else:
+            pref_mult = int(getattr(cfg, "stamina_revelation_multiplier", 2))
+            if pref_mult >= 2 and cur_stamina >= cost_2x:
+                self.ctx.log(
+                    f"[旅馆] 当前精力 {cur_stamina} ≥ {cost_2x}，点击「双倍领取」换取住宿激励！"
+                )
+                self.ctx.controller.click(claim_2x_pt)
+                outcome = "claimed_2x"
+            elif cur_stamina >= cost_1x:
+                self.ctx.log(
+                    f"[旅馆] 当前精力 {cur_stamina} ≥ {cost_1x}（不足双倍 {cost_2x} 或仅选单倍），点击「单倍领取」换取住宿激励！"
+                )
+                self.ctx.controller.click(claim_1x_pt)
+                outcome = "claimed_1x"
+            else:
+                self.ctx.log(
+                    f"[旅馆] 当前精力 {cur_stamina} 不足（单倍需 {cost_1x}），点击「放弃」跳过住宿激励（绝不消耗晶体）"
+                )
+                self.ctx.controller.click(giveup_pt)
+                outcome = "skipped_low_stamina"
+            self.ctx.sleep(1.3)
+
+        # Dismiss any reward toast / unexpected refill modal & confirm we returned cleanly to 3D room
+        for _ in range(5):
+            if self.ctx.should_stop():
+                break
+            after = mask_uid_region(self.ctx.controller.capture())
+            if self._is_hotel_settled(after):
+                break
+            bot_right = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(after, Rect(1700, 900, 1915, 1065)))
+            if any(k in bot_right for k in ("冲刺", "跳跃", "缓行", "奔跑")) and not self._is_on_stamina_revelation_modal(after):
+                break
+            # Anti-crystal guard: if a stamina-refill prompt ever appears, ESC out immediately!
+            mid_txt = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(after, Rect(450, 250, 1470, 820)))
+            if any(k in mid_txt for k in ("精力不足", "补充精力", "反应釜", "晶体", "稳定剂")):
+                self.ctx.log("[旅馆] 🛡 检测到精力补充弹窗，按 Esc 立即取消")
+                self.ctx.controller.key_press("esc", hold_sec=0.06)
+                self.ctx.sleep(0.8)
+                continue
+            close_hint = self.ctx.vision.find_text(after, Rect(700, 820, 1220, 1030), "点击空白处关闭", lcs_threshold=0.6)
+            if close_hint.found:
+                self.ctx.controller.click(Point(960, 880))
+                self.ctx.sleep(0.75)
+                continue
+            if self._is_on_stamina_revelation_modal(after):
+                self.ctx.controller.click(giveup_pt)
+                self.ctx.sleep(0.8)
+                continue
+            self.ctx.controller.click(Point(960, 880))
+            self.ctx.sleep(0.7)
+        return outcome
+
+    def _is_post_boss_checkout_room(self, top_text: str, room_labels: str) -> bool:
+        """Detect the 12/12 post-boss room showing '交互后结算本局' / '退房离店' / '住宿激励'."""
+        return any(k in top_text for k in ("交互后结算", "结算本局", "消耗精力换取奖励")) or any(
+            k in room_labels for k in ("退房离店", "住宿激励")
+        )
+
+    def _handle_post_boss_checkout_room(self) -> bool:
+        """Handle 12/12 post-boss room: optionally claim '住宿激励' (if enabled & stamina sufficient), then '退房离店'."""
+        if self.ctx.dry_run:
+            return True
+
+        cfg = self.ctx.profile.hilbert_hotel
+        safe0 = mask_uid_region(self.ctx.controller.capture())
+
+        # Case A: Resumed while the '住宿激励' modal is already open
+        if self._is_on_stamina_revelation_modal(safe0):
+            self._resolve_stamina_revelation_modal()
+            safe0 = mask_uid_region(self.ctx.controller.capture())
+        elif getattr(cfg, "claim_stamina_revelation", False):
+            self.ctx.log("[旅馆] 已开启「消耗精力领取住宿激励」，前往「住宿激励」检查当前精力并领取")
+            opened_rev = self._walk_to_interactable_and_press_f(
+                ("住宿激励", "激励"),
+                ("领取奖励", "领取", "住宿激励", "激励", "奖励", "交互"),
+                max_steps=28,
+                exclude_keywords=("钩索", "抓取", "牵引", "飞跃", "退房", "离店"),
+            )
+            if opened_rev:
+                self.ctx.sleep(0.6)
+                if self._is_on_stamina_revelation_modal(mask_uid_region(self.ctx.controller.capture())):
+                    self._resolve_stamina_revelation_modal()
+            # Back up slightly so both '退房离店' and the room doorway are cleanly in view
+            self.ctx.controller.key_press("s", hold_sec=0.65)
+            self.ctx.controller.key_press("a", hold_sec=0.55)
+            self.ctx.sleep(0.20)
+        else:
+            self.ctx.log("[旅馆] 未勾选「住宿激励」，直接前往「退房离店」结算本局")
+
+        # Now walk to '退房离店' and interact / enter to trigger the final settlement screen!
+        for attempt in range(2):
+            if self.ctx.should_stop():
+                return False
+            if self._is_hotel_settled(mask_uid_region(self.ctx.controller.capture())):
+                return True
+            ok = self._walk_to_interactable_and_press_f(
+                ("退房离店", "退房", "离店"),
+                ("退房", "离店", "结算", "退出", "离开", "交互"),
+                max_steps=28,
+                exclude_keywords=("钩索", "抓取", "牵引", "飞跃", "激励", "领取奖励"),
+            )
+            if ok:
+                self.ctx.sleep(2.2)
+                after = mask_uid_region(self.ctx.controller.capture())
+                # If a confirmation popup ("确认退房" / "确认") appears before settlement, click confirm
+                confirm_hit = self.ctx.vision.find_text(after, Rect(860, 620, 1340, 840), "确认", lcs_threshold=0.6)
+                if confirm_hit.found and confirm_hit.center and not self._is_hotel_settled(after):
+                    self.ctx.log("[旅馆] 点击「确认」完成退房结算")
+                    self.ctx.controller.click(confirm_hit.center)
+                    self.ctx.sleep(2.5)
+                if self._is_hotel_settled(mask_uid_region(self.ctx.controller.capture())):
+                    return True
+            if attempt == 0:
+                self.ctx.controller.key_press("s", hold_sec=0.80)
+                self.ctx.sleep(0.20)
+        return self._is_hotel_settled(mask_uid_region(self.ctx.controller.capture()))
 
     def _finish_settlement_screen(self) -> None:
         if self.ctx.dry_run:

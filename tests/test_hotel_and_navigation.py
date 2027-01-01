@@ -927,4 +927,82 @@ def test_hilbert_hotel_supply_shop_not_skipped_when_choose_door_hud_visible(monk
     assert inside_shop_done is True
 
 
+def test_hilbert_hotel_stamina_revelation_parsing_and_safe_decisions(monkeypatch) -> None:
+    """12/12 '住宿激励' parses live stamina & 60/120 costs, claims 2x/1x when sufficient, and gives up when low."""
+    import numpy as np
+
+    from sp_assistant.core.resolution import Point, Rect
+
+    ctx = SPContext(project_root=PROJECT_ROOT, instance_id="99", dry_run=True)
+    ctx.dry_run = False
+    task = HilbertHotelTask(ctx)
+    blank = np.full((1080, 1920, 3), 25, dtype=np.uint8)
+
+    def _make_hits(stamina_str: str) -> list[tuple[str, float, Rect]]:
+        return [
+            (stamina_str, 0.99, Rect(1754, 46, 1870, 76)),
+            ("住宿激励", 0.99, Rect(480, 268, 611, 310)),
+            ("放弃", 0.99, Rect(594, 747, 641, 774)),
+            ("X60", 0.92, Rect(856, 750, 903, 774)),
+            ("单倍领取", 0.99, Rect(961, 748, 1050, 774)),
+            ("X120", 0.90, Rect(1201, 750, 1260, 773)),
+            ("双倍领取", 0.99, Rect(1310, 748, 1400, 774)),
+        ]
+
+    cur, c1, c2, p_g, p_1, p_2 = HilbertHotelTask.parse_stamina_revelation_modal(_make_hits("21/240+"))
+    assert (cur, c1, c2) == (21, 60, 120)
+    assert p_g == Point(617, 760)
+    assert p_1 == Point(1005, 761)
+    assert p_2 == Point(1355, 761)
+
+    monkeypatch.setattr(ctx.controller, "capture", lambda: blank)
+    monkeypatch.setattr(ctx, "sleep", lambda _s: None)
+    monkeypatch.setattr(task, "_is_hotel_settled", lambda _img: False)
+    monkeypatch.setattr(task, "_is_on_stamina_revelation_modal", lambda _img: False)
+
+    def _run_case(enabled: bool, mult: int, stamina_str: str) -> tuple[str, Point]:
+        ctx.profile.hilbert_hotel.claim_stamina_revelation = enabled
+        ctx.profile.hilbert_hotel.stamina_revelation_multiplier = mult  # type: ignore[assignment]
+        ctx.controller.actions.clear()
+        calls = 0
+
+        def _ocr(_img, rect):
+            nonlocal calls
+            calls += 1
+            if rect.x1 >= 1700 and rect.y1 >= 900:
+                return [("冲刺", 0.99, Rect(1770, 984, 1815, 1006))]
+            return _make_hits(stamina_str)
+
+        monkeypatch.setattr(ctx.vision, "ocr_rect", _ocr)
+        res = task._resolve_stamina_revelation_modal()
+        clicks = [
+            Point(a.payload["x"], a.payload["y"])
+            for a in ctx.controller.actions
+            if a.kind == "click" and "x" in a.payload and "y" in a.payload
+        ]
+        assert clicks
+        return res, clicks[0]
+
+    # 1. Disabled -> always clicks '放弃' even with 240 stamina
+    res, pt = _run_case(False, 2, "240/240+")
+    assert res == "skipped_disabled" and pt == Point(617, 760)
+
+    # 2. Enabled + 150 stamina + 2x preferred -> clicks '双倍领取'
+    res, pt = _run_case(True, 2, "150/240+")
+    assert res == "claimed_2x" and pt == Point(1355, 761)
+
+    # 3. Enabled + 85 stamina + 2x preferred -> gracefully downgrades to '单倍领取'
+    res, pt = _run_case(True, 2, "85/240+")
+    assert res == "claimed_1x" and pt == Point(1005, 761)
+
+    # 4. Enabled + 150 stamina + 1x only -> clicks '单倍领取'
+    res, pt = _run_case(True, 1, "150/240+")
+    assert res == "claimed_1x" and pt == Point(1005, 761)
+
+    # 5. Enabled + 22 stamina -> clicks '放弃' (never triggers crystal refill)
+    res, pt = _run_case(True, 2, "22/240+")
+    assert res == "skipped_low_stamina" and pt == Point(617, 760)
+
+
+
 

@@ -114,6 +114,26 @@ class TasksPage(ScrollArea):
         row_h.addWidget(self.hotel_runs)
         row_h.addStretch(1)
         hl.addLayout(row_h)
+
+        row_hr = QHBoxLayout()
+        self.cb_hotel_stamina_claim = CheckBox("通关后消耗精力领取「住宿激励」（精力充足时领取，不足自动放弃）")
+        self.cb_hotel_stamina_claim.setChecked(
+            bool(getattr(ctx.profile.hilbert_hotel, "claim_stamina_revelation", False))
+        )
+        row_hr.addWidget(self.cb_hotel_stamina_claim)
+        row_hr.addWidget(BodyLabel("领取倍率："))
+        self.hotel_stamina_mult = ComboBox()
+        self.hotel_stamina_mult.addItem("双倍优先 (120/60 精力)", userData=2)
+        self.hotel_stamina_mult.addItem("仅单倍 (60 精力)", userData=1)
+        cur_hm = int(getattr(ctx.profile.hilbert_hotel, "stamina_revelation_multiplier", 2))
+        idx_hm = self.hotel_stamina_mult.findData(cur_hm)
+        if idx_hm >= 0:
+            self.hotel_stamina_mult.setCurrentIndex(idx_hm)
+        self.hotel_stamina_mult.setEnabled(self.cb_hotel_stamina_claim.isChecked())
+        self.cb_hotel_stamina_claim.toggled.connect(self.hotel_stamina_mult.setEnabled)
+        row_hr.addWidget(self.hotel_stamina_mult)
+        row_hr.addStretch(1)
+        hl.addLayout(row_hr)
         layout.addWidget(hotel_card)
 
         # 3. Daily Claims Card
@@ -355,6 +375,10 @@ class TasksPage(ScrollArea):
             p.hilbert_hotel.difficulty = diff_val
         p.hilbert_hotel.strategy = self.hotel_strategy.currentText()  # type: ignore[assignment]
         p.hilbert_hotel.max_runs = self.hotel_runs.value()
+        p.hilbert_hotel.claim_stamina_revelation = self.cb_hotel_stamina_claim.isChecked()
+        hm_val = self.hotel_stamina_mult.currentData()
+        if hm_val in (1, 2):
+            p.hilbert_hotel.stamina_revelation_multiplier = hm_val
         p.daily_claims.claim_agenda_activity = self.cb_agenda.isChecked()
         p.daily_claims.claim_mail = self.cb_mail.isChecked()
         p.daily_claims.claim_battle_pass = self.cb_bp.isChecked()
