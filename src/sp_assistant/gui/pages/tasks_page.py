@@ -21,6 +21,7 @@ from qfluentwidgets import (
 from sp_assistant.combat.loader import CombatAssetRepository
 from sp_assistant.core.context import SPContext
 from sp_assistant.tasks.hilbert_hotel import HilbertHotelTask
+from sp_assistant.tasks.hotel_revelations import HotelRevelationCatalog
 
 
 class TasksPage(ScrollArea):
@@ -134,6 +135,55 @@ class TasksPage(ScrollArea):
         row_hr.addWidget(self.hotel_stamina_mult)
         row_hr.addStretch(1)
         hl.addLayout(row_hr)
+
+        row_rev = QHBoxLayout()
+        row_rev.addWidget(BodyLabel("高难通关启示定轨："))
+        self.hotel_reward_mode = ComboBox()
+        for m_val, m_label in (
+            ("keep_existing", "保持游戏内已选（仅遇 + 未选时自动选）"),
+            ("auto_guide", "按培养目标与角色攻略自动定轨（自动点 ↻）"),
+            ("manual", "手动指定 2 本目标启示"),
+        ):
+            self.hotel_reward_mode.addItem(m_label, userData=m_val)
+        cur_rm = str(getattr(ctx.profile.hilbert_hotel, "reward_selection_mode", "keep_existing"))
+        idx_rm = self.hotel_reward_mode.findData(cur_rm)
+        if idx_rm >= 0:
+            self.hotel_reward_mode.setCurrentIndex(idx_rm)
+        row_rev.addWidget(self.hotel_reward_mode)
+        row_rev.addStretch(1)
+        hl.addLayout(row_rev)
+
+        row_rev_man = QHBoxLayout()
+        row_rev_man.addWidget(BodyLabel("手动指定启示："))
+        rev_catalog = HotelRevelationCatalog(
+            ctx.assets_dir,
+            cache_dir=ctx.project_root / "config" / "hotel_revelation_cache",
+        )
+        known_revs = rev_catalog.all_known_names()
+        saved_revs = list(getattr(ctx.profile.hilbert_hotel, "preferred_revelations", []) or [])
+        self.hotel_rev_pick1 = ComboBox()
+        self.hotel_rev_pick2 = ComboBox()
+        for combo, slot_i in ((self.hotel_rev_pick1, 0), (self.hotel_rev_pick2, 1)):
+            combo.addItem("（自动兜底）", userData="")
+            for r_name in known_revs:
+                combo.addItem(r_name, userData=r_name)
+            if slot_i < len(saved_revs) and saved_revs[slot_i]:
+                idx_r = combo.findData(saved_revs[slot_i])
+                if idx_r < 0:
+                    combo.addItem(saved_revs[slot_i], userData=saved_revs[slot_i])
+                    idx_r = combo.findData(saved_revs[slot_i])
+                combo.setCurrentIndex(idx_r)
+            row_rev_man.addWidget(combo)
+
+        def _sync_manual_rev_enabled() -> None:
+            is_man = self.hotel_reward_mode.currentData() == "manual"
+            self.hotel_rev_pick1.setEnabled(is_man)
+            self.hotel_rev_pick2.setEnabled(is_man)
+
+        _sync_manual_rev_enabled()
+        self.hotel_reward_mode.currentIndexChanged.connect(lambda _i: _sync_manual_rev_enabled())
+        row_rev_man.addStretch(1)
+        hl.addLayout(row_rev_man)
         layout.addWidget(hotel_card)
 
         # 3. Daily Claims Card
@@ -379,6 +429,14 @@ class TasksPage(ScrollArea):
         hm_val = self.hotel_stamina_mult.currentData()
         if hm_val in (1, 2):
             p.hilbert_hotel.stamina_revelation_multiplier = hm_val
+        rm_val = self.hotel_reward_mode.currentData()
+        if rm_val in ("keep_existing", "auto_guide", "manual"):
+            p.hilbert_hotel.reward_selection_mode = rm_val
+        picks = [
+            str(self.hotel_rev_pick1.currentData() or "").strip(),
+            str(self.hotel_rev_pick2.currentData() or "").strip(),
+        ]
+        p.hilbert_hotel.preferred_revelations = [x for x in picks if x]
         p.daily_claims.claim_agenda_activity = self.cb_agenda.isChecked()
         p.daily_claims.claim_mail = self.cb_mail.isChecked()
         p.daily_claims.claim_battle_pass = self.cb_bp.isChecked()

@@ -128,6 +128,14 @@ class GameController(ABC):
     def click_rect(self, rect: Rect, button: str = "left", hold_sec: float = 0.05) -> None:
         ...
 
+    def mouse_down(self, pt: Point, button: str = "left") -> None:
+        """Move to pt and press-and-hold mouse button (caller MUST pair with mouse_up in try/finally)."""
+        self.click(pt, button=button, hold_sec=0.05)
+
+    def mouse_up(self, button: str = "left") -> None:
+        """Release a mouse button previously pressed via mouse_down."""
+        return None
+
     @abstractmethod
     def drag(self, start: Point, end: Point, duration_sec: float = 0.35) -> None:
         ...
@@ -229,6 +237,13 @@ class MockGameController(GameController):
 
     def click_rect(self, rect: Rect, button: str = "left", hold_sec: float = 0.05) -> None:
         self.click(rect.center, button=button, hold_sec=hold_sec)
+
+    def mouse_down(self, pt: Point, button: str = "left") -> None:
+        client_pt = self._profile.to_client_point(pt)
+        self.actions.append(RecordedAction("mouse_down", {"x": client_pt.x, "y": client_pt.y, "button": button}))
+
+    def mouse_up(self, button: str = "left") -> None:
+        self.actions.append(RecordedAction("mouse_up", {"button": button}))
 
     def drag(self, start: Point, end: Point, duration_sec: float = 0.35) -> None:
         p1 = self._profile.to_client_point(start)
@@ -776,6 +791,23 @@ class Win32GameController(GameController):
 
     def click_rect(self, rect: Rect, button: str = "left", hold_sec: float = 0.05) -> None:
         self.click(rect.center, button=button, hold_sec=hold_sec)
+
+    def mouse_down(self, pt: Point, button: str = "left") -> None:
+        if sys.platform != "win32":
+            return
+        info = self._ensure_foreground()
+        profile = ResolutionProfile(info.client_width, info.client_height, auto_scale=self.auto_scale)
+        cp = profile.to_client_point(pt)
+        self._move_cursor_physical(info.client_left + cp.x, info.client_top + cp.y)
+        time.sleep(0.03)
+        down_flag = 0x0002 if button == "left" else 0x0008
+        self._send_mouse_input(down_flag)
+
+    def mouse_up(self, button: str = "left") -> None:
+        if sys.platform != "win32":
+            return
+        up_flag = 0x0004 if button == "left" else 0x0010
+        self._send_mouse_input(up_flag)
 
     def drag(self, start: Point, end: Point, duration_sec: float = 0.35) -> None:
         if sys.platform != "win32":

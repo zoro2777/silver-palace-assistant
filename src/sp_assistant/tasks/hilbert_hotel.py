@@ -30,6 +30,7 @@ from sp_assistant.core.context import SPContext
 from sp_assistant.core.operation import NodeResult, Operation, node_from, operation_node
 from sp_assistant.core.resolution import Point, Rect
 from sp_assistant.core.vision import mask_uid_region
+from sp_assistant.tasks.hotel_revelations import HotelRevelationCatalog
 
 DEFAULT_LABEL_ROI = Rect(20, 10, 1915, 640)
 
@@ -203,6 +204,10 @@ class HilbertHotelTask(Operation):
         super().__init__(ctx, op_name=self.TASK_NAME, max_steps=260)
         self.combat_repo = CombatAssetRepository(ctx.assets_dir / "game_data")
         self._hotel_guides = self._load_hotel_guides()
+        self.revelation_catalog = HotelRevelationCatalog(
+            ctx.assets_dir,
+            cache_dir=ctx.project_root / "config" / "hotel_revelation_cache",
+        )
         self._runs_done: int = 0
         self._rooms_cleared: int = 0
         self._prepared_rotation: TeamRotationConfig | None = None
@@ -658,22 +663,28 @@ class HilbertHotelTask(Operation):
         self.ctx.controller.click(diff_pt)
         self.ctx.sleep(0.9)
 
+        # 3. Handle Stage III+/IV+ '请选择通关奖励' ('+' unselected or '↻' reselect) per user strategy
+        self._ensure_stage_revelation_rewards()
+
         for _ in range(5):
             if self.ctx.should_stop():
                 return False
             safe = mask_uid_region(self.ctx.controller.capture())
+            modal_title = " ".join(
+                t for t, _, _ in self.ctx.vision.ocr_rect(safe, HotelRevelationCatalog.MODAL_TITLE_RECT)
+            )
+            if "请选择" in modal_title or "通关奖励" in modal_title:
+                self._select_revelation_rewards_in_modal()
+                continue
+
             btn_hits = self.ctx.vision.ocr_rect(safe, Rect(1480, 940, 1820, 1030))
             btn_txt = " ".join(t for t, _, _ in btn_hits)
             self.ctx.log(f"[旅馆] 准备界面主按钮状态：{btn_txt!r}")
 
             if "自选奖励" in btn_txt:
                 self.ctx.controller.click(Point(1640, 990))
-                self.ctx.sleep(1.2)
-                self.ctx.controller.click(Point(602, 455))
-                self.ctx.sleep(0.35)
-                self.ctx.controller.click(Point(720, 455))
-                self.ctx.sleep(0.35)
-                self.ctx.click_area("hilbert_hotel", "自选奖励确认按钮", wait_sec=1.2)
+                self.ctx.sleep(1.0)
+                self._select_revelation_rewards_in_modal()
                 continue
 
             if "配置阵容" in btn_txt:
@@ -693,11 +704,141 @@ class HilbertHotelTask(Operation):
             if self.ctx.should_stop():
                 return False
             safe = mask_uid_region(self.ctx.controller.capture())
+            # If clicking '登记入住' popped up the mandatory '请选择通关奖励' modal, complete it cleanly!
+            modal_title = " ".join(
+                t for t, _, _ in self.ctx.vision.ocr_rect(safe, HotelRevelationCatalog.MODAL_TITLE_RECT)
+            )
+            if "请选择" in modal_title or "通关奖励" in modal_title:
+                self._select_revelation_rewards_in_modal()
+                self.ctx.sleep(0.6)
+                self.ctx.controller.click(Point(1640, 990))
+                continue
             top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 340)))
             if any(k in top for k in ("催化剂", "礼宾卡", "纪念品", "进度", "与目标交互", "开启战斗", "选择一扇门")):
                 return True
             self.ctx.sleep(0.8)
         return False
+
+    def _discover_book_name_via_long_press(self, slot_pt: Point, cover_crop: np.ndarray) -> str:
+        """Long-press an unseen revelation book to open '道具详情', OCR its official name, and cache it."""
+        self.ctx.controller.mouse_down(slot_pt, button="left")
+        try:
+            self.ctx.sleep(0.90)
+        finally:
+            self.ctx.controller.mouse_up(button="left")
+        self.ctx.sleep(0.42)
+        detail_img = mask_uid_region(self.ctx.controller.capture())
+        name = " ".join(
+            t for t, _, _ in self.ctx.vision.ocr_rect(detail_img, HotelRevelationCatalog.DETAIL_NAME_RECT)
+        ).strip()
+        # Close '道具详情' overlay via Esc
+        self.ctx.controller.key_press("esc", hold_sec=0.05)
+        self.ctx.sleep(0.35)
+        if name:
+            self.revelation_catalog.save_discovered_book(cover_crop, name)
+            self.ctx.log(f"[旅馆] 📘 首次长按识图建库成功：「{name}」")
+        return name
+
+    def _ensure_stage_revelation_rewards(self) -> bool:
+        """Check lobby '住宿激励' bar for '+' (unselected) or '↻' (reselect) and configure per user mode."""
+        if self.ctx.dry_run:
+            return True
+        cfg = self.ctx.profile.hilbert_hotel
+        mode = getattr(cfg, "reward_selection_mode", "keep_existing")
+        safe = mask_uid_region(self.ctx.controller.capture())
+        btn_kind, btn_pt = self.revelation_catalog.detect_lobby_reward_button(safe)
+        if btn_kind is None or btn_pt is None:
+            return False
+
+        if btn_kind == "reselect" and mode == "keep_existing":
+            self.ctx.log("[旅馆] 检测到当前难度已配置通关启示（↻），按「保持游戏内已选」策略直接沿用")
+            return True
+
+        action_desc = "首次未选(+)" if btn_kind == "plus" else f"按「{mode}」策略重选(↻)"
+        self.ctx.log(f"[旅馆] 识别到「住宿激励」自选启示入口：{action_desc}，点击 ({btn_pt.x}, {btn_pt.y}) 打开选择弹窗")
+        self.ctx.controller.click(btn_pt)
+        self.ctx.sleep(0.75)
+        return self._select_revelation_rewards_in_modal()
+
+    def _select_revelation_rewards_in_modal(self) -> bool:
+        """Identify all books in '请选择通关奖励', rank by character goals/guides/manual picks, select & confirm."""
+        if self.ctx.dry_run:
+            return True
+        cfg = self.ctx.profile.hilbert_hotel
+        safe = mask_uid_region(self.ctx.controller.capture())
+        title = " ".join(
+            t for t, _, _ in self.ctx.vision.ocr_rect(safe, HotelRevelationCatalog.MODAL_TITLE_RECT)
+        )
+        if "请选择" not in title and "通关奖励" not in title:
+            return False
+
+        count_txt = " ".join(
+            t for t, _, _ in self.ctx.vision.ocr_rect(safe, HotelRevelationCatalog.MODAL_COUNT_RECT)
+        )
+        selected_now, required = HotelRevelationCatalog.parse_required_count(count_txt)
+
+        # Clear existing picks first via trash button so all book covers are clean and un-occluded
+        if selected_now > 0:
+            self.ctx.controller.click(HotelRevelationCatalog.MODAL_TRASH_POINT)
+            self.ctx.sleep(0.40)
+            safe = mask_uid_region(self.ctx.controller.capture())
+
+        slots = HotelRevelationCatalog.detect_modal_book_slots(safe)
+        slot_names: list[str] = []
+        for idx, pt in enumerate(slots):
+            if self.ctx.should_stop():
+                return False
+            crop = HotelRevelationCatalog.crop_book_cover(safe, pt)
+            matched_name, score = self.revelation_catalog.match_book_cover(crop)
+            if matched_name is not None:
+                slot_names.append(matched_name)
+            else:
+                discovered = self._discover_book_name_via_long_press(pt, crop)
+                slot_names.append(discovered or f"未知启示#{idx + 1}")
+
+        # Gather active character build goals (priority-sorted) + detected squad for ranking
+        goals = sorted(self.ctx.profile.stamina.character_goals, key=lambda g: g.priority)
+        goal_ids = [g.character_id for g in goals]
+        squad_ids = list(self.ctx.detected_squad or [])
+        if self._active_lead_id and self._active_lead_id not in squad_ids:
+            squad_ids.insert(0, self._active_lead_id)
+
+        mode = getattr(cfg, "reward_selection_mode", "keep_existing")
+        rank_mode = "manual" if mode == "manual" else "auto_guide"
+        ranked = self.revelation_catalog.rank_books(
+            slot_names,
+            mode=rank_mode,
+            character_goals=goal_ids,
+            squad_ids=squad_ids,
+            manual_names=list(getattr(cfg, "preferred_revelations", []) or []),
+        )
+        picks = ranked[: max(1, min(required, len(slots)))]
+        pick_summary = ", ".join(f"「{p.name}」({p.reason})" for p in picks)
+        self.ctx.log(f"[旅馆] 启示自选池识别={slot_names} → 选定 {len(picks)}/{required}：{pick_summary}")
+
+        for pick in picks:
+            self.ctx.controller.click(slots[pick.slot_idx])
+            self.ctx.sleep(0.32)
+
+        # Click confirm button (dynamic OCR '确认' or calibrated MODAL_CONFIRM_POINT)
+        post_sel = mask_uid_region(self.ctx.controller.capture())
+        confirm_hit = self.ctx.vision.find_text(post_sel, Rect(960, 720, 1320, 820), "确认", lcs_threshold=0.6)
+        confirm_pt = confirm_hit.center if (confirm_hit.found and confirm_hit.center) else HotelRevelationCatalog.MODAL_CONFIRM_POINT
+        self.ctx.controller.click(confirm_pt)
+        self.ctx.sleep(0.75)
+
+        # Verify modal closed cleanly (if still open, press Cancel so we never get stuck)
+        after = mask_uid_region(self.ctx.controller.capture())
+        after_title = " ".join(
+            t for t, _, _ in self.ctx.vision.ocr_rect(after, HotelRevelationCatalog.MODAL_TITLE_RECT)
+        )
+        if "请选择" in after_title or "通关奖励" in after_title:
+            self.ctx.log("[旅馆] ⚠ 确认后自选启示弹窗仍未关闭，重试确认或取消防卡死")
+            self.ctx.controller.click(HotelRevelationCatalog.MODAL_CONFIRM_POINT)
+            self.ctx.sleep(0.6)
+            return False
+        self.ctx.log("[旅馆] ✅ 已完成通关启示奖励定轨确认")
+        return True
 
     def _is_hotel_settled(self, safe_img: np.ndarray) -> bool:
         """Detect final victory / run-end settlement screen (never falsely triggered by 3D '退房离店' door label)."""

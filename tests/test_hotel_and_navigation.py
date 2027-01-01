@@ -1004,5 +1004,73 @@ def test_hilbert_hotel_stamina_revelation_parsing_and_safe_decisions(monkeypatch
     assert res == "skipped_low_stamina" and pt == Point(617, 760)
 
 
+def test_hotel_revelation_catalog_templates_ranking_and_cache(tmp_path) -> None:
+    """Bundled templates, +/reselect detection, character-goal ranking, manual picks, and local cache work end-to-end."""
+    import cv2
+    import numpy as np
+
+    from sp_assistant.tasks.hotel_revelations import HotelRevelationCatalog
+
+    cat = HotelRevelationCatalog(PROJECT_ROOT / "assets", cache_dir=tmp_path / "rev_cache")
+    assert len(cat.entries) >= 18
+    assert cat._icon_plus is not None and cat._icon_reselect is not None
+
+    # 1. All 7 bundled templates self-match cleanly above 0.95
+    expected_books = {
+        "fall_of_decayed_house.png": "枯朽之屋的倒塌",
+        "song_of_paladin.png": "圣骑士之歌",
+        "curse_of_hellhound.png": "魔犬的诅咒",
+        "until_death_parts_us.png": "直到死亡分离我们",
+        "thunder_strike.png": "雷霆之击",
+        "death_of_a_clerk.png": "小办事员之死",
+        "kill_your_darlings.png": "杀死汝爱",
+    }
+    for fname, cname in expected_books.items():
+        tpl = cv2.imread(str(PROJECT_ROOT / "assets" / "templates" / "hotel_rewards" / fname))
+        assert tpl is not None
+        matched, score = cat.match_book_cover(tpl)
+        assert matched == cname and score >= 0.95
+
+    # 2. Detect '+' vs '↻' inside lobby reward bar
+    canvas_plus = np.full((1080, 1920, 3), 20, dtype=np.uint8)
+    canvas_plus[500:560, 1650:1710] = cat._icon_plus
+    kind_p, pt_p = cat.detect_lobby_reward_button(canvas_plus)
+    assert kind_p == "plus" and pt_p is not None and 1675 <= pt_p.x <= 1685
+
+    canvas_re = np.full((1080, 1920, 3), 20, dtype=np.uint8)
+    canvas_re[501:561, 1728:1788] = cat._icon_reselect
+    kind_r, pt_r = cat.detect_lobby_reward_button(canvas_re)
+    assert kind_r == "reselect" and pt_r is not None and 1753 <= pt_r.x <= 1763
+
+    # 3. Guide-backed ranking respects character build goals priority
+    pool = [
+        "枯朽之屋的倒塌",
+        "圣骑士之歌",
+        "魔犬的诅咒",
+        "直到死亡分离我们",
+        "雷霆之击",
+        "小办事员之死",
+        "杀死汝爱",
+    ]
+    ranked_rex = cat.rank_books(pool, mode="auto_guide", character_goals=["rex", "morgane"])
+    assert ranked_rex[0].name in ("雷霆之击", "杀死汝爱", "直到死亡分离我们", "魔犬的诅咒")
+    assert "rex" in ranked_rex[0].reason
+    assert any(r.name == "枯朽之屋的倒塌" and "morgane" in r.reason for r in ranked_rex)
+
+    # 4. Manual mode pins explicit picks to the top
+    ranked_man = cat.rank_books(pool, mode="manual", manual_names=["小办事员之死", "圣骑士之歌"])
+    assert [r.name for r in ranked_man[:2]] == ["小办事员之死", "圣骑士之歌"]
+
+    # 5. Long-press discovered book persists into local cache and reloads cleanly
+    synthetic_cover = np.zeros((88, 80, 3), dtype=np.uint8)
+    cv2.rectangle(synthetic_cover, (14, 14), (66, 74), (40, 180, 240), -1)
+    cv2.circle(synthetic_cover, (40, 44), 16, (200, 60, 180), -1)
+    cat.save_discovered_book(synthetic_cover, "测试新启示")
+    cat_reloaded = HotelRevelationCatalog(PROJECT_ROOT / "assets", cache_dir=tmp_path / "rev_cache")
+    m_new, s_new = cat_reloaded.match_book_cover(synthetic_cover)
+    assert m_new == "测试新启示" and s_new >= 0.95
+
+
+
 
 

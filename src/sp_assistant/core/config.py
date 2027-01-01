@@ -225,6 +225,8 @@ class HilbertHotelSettings(BaseModel):
     preferred_catalysts: list[str] = Field(default_factory=lambda: ["暴击", "燃烧", "攻击", "高频", "技能"])
     claim_stamina_revelation: bool = False
     stamina_revelation_multiplier: Literal[1, 2] = 2
+    reward_selection_mode: Literal["keep_existing", "auto_guide", "manual"] = "keep_existing"
+    preferred_revelations: list[str] = Field(default_factory=list)
 
 
 class DailyClaimsSettings(BaseModel):

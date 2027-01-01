@@ -1,0 +1,154 @@
+# 希尔伯特旅馆「请选择通关奖励」启示卡目录与角色攻略定轨数据
+# - template_file 对应 assets/templates/hotel_rewards/<template_file>（用于 <5ms 模板秒识）
+# - 未内置封面的启示卡会在首次遇到时自动长按「查看道具详情」OCR 识别并写入本地缓存
+revelations:
+  # ==================== 实机已采集封面模板（7 本） ====================
+  - id: fall_of_decayed_house
+    name: 枯朽之屋的倒塌
+    template_file: fall_of_decayed_house.png
+    main_stat: 生命值百分比 / 绝技准备效率
+    recommended_characters: [morgane, sustain_generic]
+    roles: [sustain, support, ultimate]
+    tier_priority: 82
+    tiers: [窃语与秘辛层级, 摩登时代层级]
+
+  - id: song_of_paladin
+    name: 圣骑士之歌
+    template_file: song_of_paladin.png
+    main_stat: 攻击力百分比
+    recommended_characters: [tinsley, cinderella, detective]
+    roles: [dps, attack]
+    tier_priority: 88
+    tiers: [窃语与秘辛层级, 摩登时代层级]
+
+  - id: curse_of_hellhound
+    name: 魔犬的诅咒
+    template_file: curse_of_hellhound.png
+    main_stat: 攻击力百分比
+    recommended_characters: [cinderella, red_rose, rex]
+    roles: [dps, anomaly, burn]
+    tier_priority: 90
+    tiers: [窃语与秘辛层级, 摩登时代层级]
+
+  - id: until_death_parts_us
+    name: 直到死亡分离我们
+    template_file: until_death_parts_us.png
+    main_stat: 攻击力百分比
+    recommended_characters: [detective, cinderella, rex, red_rose]
+    roles: [dps, crit]
+    tier_priority: 94
+    tiers: [窃语与秘辛层级, 摩登时代层级]
+
+  - id: thunder_strike
+    name: 雷霆之击
+    template_file: thunder_strike.png
+    main_stat: 攻击力百分比
+    recommended_characters: [rex, detective, elgo]
+    roles: [dps, electric]
+    tier_priority: 92
+    tiers: [窃语与秘辛层级, 摩登时代层级]
+
+  - id: death_of_a_clerk
+    name: 小办事员之死
+    template_file: death_of_a_clerk.png
+    main_stat: 生命值百分比
+    recommended_characters: [kulaidi, sustain_generic, bensen]
+    roles: [sustain, heal, shield]
+    tier_priority: 76
+    tiers: [窃语与秘辛层级, 摩登时代层级]
+
+  - id: kill_your_darlings
+    name: 杀死汝爱
+    template_file: kill_your_darlings.png
+    main_stat: 攻击力百分比
+    recommended_characters: [cinderella, red_rose, detective, rex]
+    roles: [dps, burst, crit]
+    tier_priority: 96
+    tiers: [窃语与秘辛层级, 摩登时代层级]
+
+  # ==================== 社区攻略全角色推荐启示（遇新池长按自动建库） ====================
+  - id: cinderella_book
+    name: 灰姑娘
+    recommended_characters: [cinderella]
+    roles: [dps, burn]
+    tier_priority: 100
+
+  - id: red_shoes
+    name: 红鞋
+    aliases: [红舞鞋]
+    recommended_characters: [red_rose, kaodilai, cinderella]
+    roles: [dps, support, burn]
+    tier_priority: 98
+
+  - id: the_last_leaf
+    name: 最后一叶
+    recommended_characters: [detective]
+    roles: [dps, crit]
+    tier_priority: 97
+
+  - id: rue_morgue
+    name: 莫戈街惨案
+    recommended_characters: [detective]
+    roles: [dps, crit]
+    tier_priority: 86
+
+  - id: flattery_and_sincerity
+    name: 奉承与真心
+    recommended_characters: [kaodilai]
+    roles: [support, sub_dps]
+    tier_priority: 93
+
+  - id: metamorphosis
+    name: 变虫记
+    recommended_characters: [cynthia_ii, gucia]
+    roles: [support, sub_dps]
+    tier_priority: 95
+
+  - id: sword_in_silver
+    name: 银中剑
+    recommended_characters: [cynthia_ii]
+    roles: [support, dps]
+    tier_priority: 84
+
+  - id: farewell_chivalry
+    name: 再见，骑士时代
+    aliases: [再见骑士时代]
+    recommended_characters: [kulaidi, sustain_generic]
+    roles: [sustain, heal, shield]
+    tier_priority: 95
+
+  - id: island_survival
+    name: 荒岛生存记
+    recommended_characters: [captain_geddon]
+    roles: [dps, breaker]
+    tier_priority: 85
+
+  - id: return_of_the_dead
+    name: 亡者归途
+    recommended_characters: [fasol]
+    roles: [dps, sub_dps]
+    tier_priority: 84
+
+  - id: barber_of_greenfield
+    name: 丰草区的理发师
+    recommended_characters: [elgo]
+    roles: [dps, sub_dps]
+    tier_priority: 83
+
+  - id: sorrows_of_youth
+    name: 少年的烦恼
+    recommended_characters: [susan]
+    roles: [dps, sub_dps]
+    tier_priority: 82
+
+  - id: crown_of_the_vile
+    name: 卑鄙者的王冠
+    recommended_characters: [blue_tongue]
+    roles: [dps, debuff]
+    tier_priority: 85
+
+  - id: diamond_necklace
+    name: 钻石项链
+    recommended_characters: [feys]
+    roles: [support, sub_dps]
+    tier_priority: 84
