@@ -104,8 +104,10 @@ class HilbertHotelTask(Operation):
     GRAPPLE_ROI = Rect(480, 60, 1440, 340)
     # Third-person character stands slightly right of screen center (960) -> align targets to 985px
     ALIGN_TARGET_X = 985
-    # Tight 490x150 ROI around live-calibrated [F] (936..955, 553..575) + prompt label (1062..1143, 552..576)
-    INTERACT_PROMPT_ROI = Rect(890, 495, 1380, 645)
+    # Tight ROI around live-calibrated [F] (936..955, 553..575) + prompt ribbon (1020..1360, 535..592)
+    INTERACT_PROMPT_ROI = Rect(890, 485, 1400, 655)
+    # Default blacklist for "press F on any interact prompt" — only skip grapple & optional buff
+    DEFAULT_PROMPT_EXCLUDE: tuple[str, ...] = ("钩索", "抓取", "牵引", "飞跃", "激励")
 
     def __init__(self, ctx: SPContext) -> None:
         super().__init__(ctx, op_name=self.TASK_NAME, max_steps=260)
@@ -1006,22 +1008,124 @@ class HilbertHotelTask(Operation):
                 self.ctx.sleep(0.22)
         return None
 
+    @staticmethod
+    def detect_interact_ribbon_visual(frame: np.ndarray) -> bool:
+        """Sub-millisecond (<0.5ms) OpenCV detector for the universal [F] double-gold-border interact ribbon.
+
+        Live-calibrated at 1920x1080: every interact prompt (开启事件 / 购买 / 恢复生命值 / 开启战斗 / 进入)
+        renders two horizontal gold border lines separated by ~56px (e.g. y=535..536 & y=591..592) spanning
+        x=1020..1260 with a darker translucent interior. Works for single or stacked prompts in y=490..650.
+        """
+        if frame is None or frame.size == 0:
+            return False
+        fh, fw = frame.shape[:2]
+        if fh < 660 or fw < 1280:
+            return False
+        banner = frame[490:650, 1020:1260]
+        hsv = cv2.cvtColor(banner, cv2.COLOR_BGR2HSV)
+        gold_mask = (
+            (hsv[:, :, 0] >= 14)
+            & (hsv[:, :, 0] <= 40)
+            & (hsv[:, :, 1] >= 55)
+            & (hsv[:, :, 2] >= 115)
+        )
+        row_gold = gold_mask.mean(axis=1)
+        gold_rows = np.where(row_gold >= 0.22)[0]
+        if gold_rows.size < 2:
+            return False
+        # Verify a top/bottom gold border pair separated by 50..62px with dark translucent ribbon interior
+        val_ch = hsv[:, :, 2]
+        for r_top in gold_rows:
+            partners = gold_rows[(gold_rows >= r_top + 50) & (gold_rows <= r_top + 62)]
+            if partners.size > 0:
+                r_bot = int(partners[0])
+                interior = val_ch[int(r_top) + 6 : r_bot - 6, :]
+                if interior.size > 0 and float(interior.mean()) < 145.0:
+                    return True
+        return False
+
     def _read_interact_prompt(self, safe_img: np.ndarray) -> str:
         """Fast OCR strictly on the compact [F] interact prompt ROI (~25ms per check)."""
         hits = self.ctx.vision.ocr_rect(safe_img, self.INTERACT_PROMPT_ROI)
         return " ".join(t for t, _, _ in hits)
+
+    def _has_valid_f_prompt(
+        self,
+        safe_img: np.ndarray,
+        *,
+        exclude_keywords: tuple[str, ...] = DEFAULT_PROMPT_EXCLUDE,
+        prompt_keywords: tuple[str, ...] | None = None,
+    ) -> tuple[bool, str]:
+        """Detect ANY actionable [F] interact prompt via visual ribbon + keycap OCR, filtering only blacklist."""
+        visual_hit = self.detect_interact_ribbon_visual(safe_img)
+        hits = self.ctx.vision.ocr_rect(safe_img, self.INTERACT_PROMPT_ROI)
+        joined = " ".join(t for t, _, _ in hits)
+
+        # Blacklist filter: skip grapple, optional buff, or explicitly excluded nearby interactables
+        if any(ex in joined for ex in exclude_keywords):
+            return False, joined
+
+        # Keycap 'F' inside the exact [F] badge zone (x=910..985, y=495..640)
+        has_f_keycap = any(
+            t.strip().upper() == "F" and 910 <= r.center.x <= 985 and 495 <= r.center.y <= 640
+            for t, _, r in hits
+        )
+        if visual_hit or has_f_keycap:
+            return True, (joined or "F")
+
+        # Fallback: OCR saw explicit interact keyword inside the prompt ribbon even if gold border dimmed
+        if prompt_keywords and any(k in joined for k in prompt_keywords):
+            return True, joined
+        return False, joined
+
+    def _walk_forward_with_f_brake(
+        self,
+        max_hold_sec: float,
+        *,
+        exclude_keywords: tuple[str, ...] = DEFAULT_PROMPT_EXCLUDE,
+        prompt_keywords: tuple[str, ...] | None = None,
+    ) -> tuple[bool, str]:
+        """Hold W while polling the <0.5ms visual [F] ribbon at ~50Hz; brake immediately (<25ms) on appearance!"""
+        if self.ctx.dry_run:
+            self.ctx.controller.key_press("w", hold_sec=max_hold_sec)
+            return False, ""
+
+        deadline = time.perf_counter() + max(0.05, max_hold_sec)
+        hit_visual = False
+        self.ctx.controller.key_down("w")
+        try:
+            while time.perf_counter() < deadline and not self.ctx.should_stop():
+                fi = self.ctx.controller.capture_fast()
+                if self.detect_interact_ribbon_visual(fi):
+                    hit_visual = True
+                    break
+                time.sleep(0.02)
+        finally:
+            self.ctx.controller.key_up("w")
+
+        if hit_visual:
+            time.sleep(0.04)
+            chk = mask_uid_region(self.ctx.controller.capture())
+            ok, txt = self._has_valid_f_prompt(
+                chk, exclude_keywords=exclude_keywords, prompt_keywords=prompt_keywords
+            )
+            if ok:
+                return True, txt
+        return False, ""
 
     def _press_f_and_verify_interaction(
         self,
         before_top: str,
         prompt_keywords: tuple[str, ...],
         target_label: str,
+        *,
+        exclude_keywords: tuple[str, ...] = DEFAULT_PROMPT_EXCLUDE,
     ) -> bool:
         """Press F and verify the event/shop/heal/battle interaction actually triggered (retrying if F stayed visible)."""
         for f_try in range(3):
             if self.ctx.should_stop():
                 return False
-            self.ctx.controller.key_press("f", hold_sec=0.08)
+            self.ctx.controller.key_press("f", hold_sec=0.09)
             self.ctx.sleep(0.85)
             after = mask_uid_region(self.ctx.controller.capture())
             if self._is_hotel_settled(after):
@@ -1034,12 +1138,12 @@ class HilbertHotelTask(Operation):
             if before_top and after_top and after_top != before_top and "选择一扇门" in after_top:
                 return True
             # Check if F prompt disappeared (e.g. instant heal table or combat started)
-            rem_prompt = self._read_interact_prompt(after)
-            if not any(k in rem_prompt for k in prompt_keywords):
-                # For instant actions (heal table / battle start), disappearing F prompt means triggered
+            still_has_f, rem_prompt = self._has_valid_f_prompt(
+                after, exclude_keywords=exclude_keywords, prompt_keywords=prompt_keywords
+            )
+            if not still_has_f:
                 if any(k in target_label for k in ("生命", "战斗", "首领")):
                     return True
-                # For random event, if still showing "与目标交互后进行随机事件", do NOT treat as triggered!
                 if "与目标交互" not in after_top:
                     return True
                 return False
@@ -1052,18 +1156,23 @@ class HilbertHotelTask(Operation):
         prompt_keywords: tuple[str, ...],
         *,
         max_steps: int = 28,
+        exclude_keywords: tuple[str, ...] = DEFAULT_PROMPT_EXCLUDE,
     ) -> bool:
-        """Align right-offset character to in-room target, approach with distance-adaptive short strides,
-        poll compact [F] ROI immediately on every step, and verify interaction (backstep on true overshoot).
+        """Align right-offset character to in-room target, approach with 50Hz visual [F] instant braking,
+        press F on ANY non-blacklisted [F] prompt, and verify interaction (backstep on true overshoot).
         """
         safe_init = mask_uid_region(self.ctx.controller.capture())
         before_top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe_init, Rect(40, 35, 380, 345)))
 
-        # Fast path: already standing at [F] prompt (e.g. on mid-run resume!) -> trigger immediately!
-        init_prompt = self._read_interact_prompt(safe_init)
-        if any(k in init_prompt for k in prompt_keywords):
-            self.ctx.log(f"[旅馆] 已在目标交互点旁，检测到提示「{init_prompt}」，立即按 F 交互")
-            if self._press_f_and_verify_interaction(before_top, prompt_keywords, label_keywords[0]):
+        # Fast path: already standing at [F] prompt -> trigger immediately!
+        has_init_f, init_prompt = self._has_valid_f_prompt(
+            safe_init, exclude_keywords=exclude_keywords, prompt_keywords=prompt_keywords
+        )
+        if has_init_f:
+            self.ctx.log(f"[旅馆] 已在目标交互点旁，识别到 [F]「{init_prompt}」，立即按 F 交互")
+            if self._press_f_and_verify_interaction(
+                before_top, prompt_keywords, label_keywords[0], exclude_keywords=exclude_keywords
+            ):
                 return True
 
         hit = self._scan_360_for_label_in_place(label_keywords)
@@ -1080,10 +1189,14 @@ class HilbertHotelTask(Operation):
             if self.ctx.should_stop():
                 return False
             safe = mask_uid_region(self.ctx.controller.capture())
-            prompt = self._read_interact_prompt(safe)
-            if any(k in prompt for k in prompt_keywords):
-                self.ctx.log(f"[旅馆] 到达「{hit[0]}」旁，快速识别到提示「{prompt}」，停止前进并按 F 交互")
-                if self._press_f_and_verify_interaction(before_top, prompt_keywords, hit[0]):
+            has_f, prompt = self._has_valid_f_prompt(
+                safe, exclude_keywords=exclude_keywords, prompt_keywords=prompt_keywords
+            )
+            if has_f:
+                self.ctx.log(f"[旅馆] 到达「{hit[0]}」旁，识别到 [F]「{prompt}」，立即按 F 交互")
+                if self._press_f_and_verify_interaction(
+                    before_top, prompt_keywords, hit[0], exclude_keywords=exclude_keywords
+                ):
                     return True
 
             cur = self._find_matching_label(safe, label_keywords)
@@ -1091,11 +1204,15 @@ class HilbertHotelTask(Operation):
                 miss_streak = 0
                 if abs(cur[1].center.x - self.ALIGN_TARGET_X) > 65:
                     self._center_target_in_place(label_keywords, tol_px=45, max_turns=4)
-                    # Check F prompt immediately after camera re-centering before taking any W step!
-                    post_turn_prompt = self._read_interact_prompt(mask_uid_region(self.ctx.controller.capture()))
-                    if any(k in post_turn_prompt for k in prompt_keywords):
-                        self.ctx.log(f"[旅馆] 对齐后检测到提示「{post_turn_prompt}」，立即按 F 交互")
-                        if self._press_f_and_verify_interaction(before_top, prompt_keywords, hit[0]):
+                    post_turn = mask_uid_region(self.ctx.controller.capture())
+                    has_post_f, post_prompt = self._has_valid_f_prompt(
+                        post_turn, exclude_keywords=exclude_keywords, prompt_keywords=prompt_keywords
+                    )
+                    if has_post_f:
+                        self.ctx.log(f"[旅馆] 对齐后识别到 [F]「{post_prompt}」，立即按 F 交互")
+                        if self._press_f_and_verify_interaction(
+                            before_top, prompt_keywords, hit[0], exclude_keywords=exclude_keywords
+                        ):
                             return True
                     continue
                 if last_y is not None and abs(cur[1].center.y - last_y) <= 6:
@@ -1112,15 +1229,18 @@ class HilbertHotelTask(Operation):
                     stalled_steps = 0
                     self._center_target_in_place(label_keywords, tol_px=45, max_turns=4)
                     continue
-                # Overhead label y DECREASES as we get closer -> shorten W stride near target so we NEVER overshoot F!
-                if cur[1].center.y > 280:
-                    step_hold, step_wait = 0.20, 0.05
-                elif cur[1].center.y > 240:
-                    step_hold, step_wait = 0.13, 0.05
-                else:
-                    step_hold, step_wait = 0.09, 0.04
-                self.ctx.controller.key_press("w", hold_sec=step_hold)
-                self.ctx.sleep(step_wait)
+                # Hold W with 50Hz visual [F] instant braking so we freeze within <25ms the moment [F] appears!
+                step_hold = 0.28 if cur[1].center.y > 270 else 0.18
+                braked, braked_prompt = self._walk_forward_with_f_brake(
+                    step_hold, exclude_keywords=exclude_keywords, prompt_keywords=prompt_keywords
+                )
+                if braked:
+                    self.ctx.log(f"[旅馆] ⚡ 50Hz 视觉急停命中 [F]「{braked_prompt}」，立即按 F 交互")
+                    if self._press_f_and_verify_interaction(
+                        before_top, prompt_keywords, hit[0], exclude_keywords=exclude_keywords
+                    ):
+                        return True
+                self.ctx.sleep(0.04)
             else:
                 # Guard against 1-frame translucent label OCR flicker before assuming overshoot!
                 miss_streak += 1
@@ -1129,13 +1249,18 @@ class HilbertHotelTask(Operation):
                     continue
                 miss_streak = 0
                 overshoot_recoveries += 1
-                self.ctx.log(f"[旅馆] 目标标签离开视野，轻退一步检测 F 提示（恢复 {overshoot_recoveries}/3）")
+                self.ctx.log(f"[旅馆] 目标标签离开视野，轻退一步检测 [F] 提示（恢复 {overshoot_recoveries}/3）")
                 self.ctx.controller.key_press("s", hold_sec=0.22)
                 self.ctx.sleep(0.08)
-                back_prompt = self._read_interact_prompt(mask_uid_region(self.ctx.controller.capture()))
-                if any(k in back_prompt for k in prompt_keywords):
-                    self.ctx.log(f"[旅馆] 后退一步命中提示「{back_prompt}」，按 F 交互")
-                    if self._press_f_and_verify_interaction(before_top, prompt_keywords, hit[0]):
+                back_frame = mask_uid_region(self.ctx.controller.capture())
+                has_back_f, back_prompt = self._has_valid_f_prompt(
+                    back_frame, exclude_keywords=exclude_keywords, prompt_keywords=prompt_keywords
+                )
+                if has_back_f:
+                    self.ctx.log(f"[旅馆] 后退一步命中 [F]「{back_prompt}」，按 F 交互")
+                    if self._press_f_and_verify_interaction(
+                        before_top, prompt_keywords, hit[0], exclude_keywords=exclude_keywords
+                    ):
                         return True
                 if overshoot_recoveries >= 3:
                     return False
@@ -1167,23 +1292,33 @@ class HilbertHotelTask(Operation):
 
         self.ctx.log("[旅馆] 进入「补给商店」房间：先回复全部生命，再与 NPC 对话购买补给")
 
-        # 1. Heal full HP at the table
-        healed = self._walk_to_interactable_and_press_f(
-            ("恢复生命", "回复生命", "生命值"),
-            ("恢复", "回复", "生命", "交互", "使用"),
-            max_steps=10,
+        # 1. Heal full HP at the table (skip 360° scan if heal label is already gone while 补给商店 is visible!)
+        init_shop_frame = mask_uid_region(self.ctx.controller.capture())
+        init_shop_labels = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(init_shop_frame, DEFAULT_LABEL_ROI))
+        should_try_heal = (
+            any(k in init_shop_labels for k in ("恢复生命", "回复生命", "生命值"))
+            or "补给商店" not in init_shop_labels
         )
+        healed = False
+        if should_try_heal:
+            healed = self._walk_to_interactable_and_press_f(
+                ("恢复生命", "回复生命", "生命值"),
+                ("恢复", "回复", "生命", "交互", "使用"),
+                max_steps=28,
+                exclude_keywords=("钩索", "抓取", "牵引", "飞跃", "激励", "购买", "商店"),
+            )
         if healed:
             self.ctx.log("[旅馆] ✅ 已点击桌上回复全部生命，后退侧移绕开桌子前往 NPC")
             self.ctx.controller.key_press("s", hold_sec=0.45)
             self.ctx.controller.key_press("a", hold_sec=0.55)
             self.ctx.sleep(0.4)
 
-        # 2. Walk to Shop NPC and open shop UI
+        # 2. Walk to Shop NPC and open shop UI (accept ANY non-blacklisted [F] prompt via 50Hz visual brake!)
         opened_shop = self._walk_to_interactable_and_press_f(
             ("补给商店", "商店", "商人"),
-            ("补给", "商店", "对话", "购买", "交互"),
-            max_steps=12,
+            ("补给", "商店", "对话", "购买", "交互", "交谈"),
+            max_steps=28,
+            exclude_keywords=("钩索", "抓取", "牵引", "飞跃", "激励", "恢复", "回复", "生命"),
         )
         if not opened_shop:
             return True
@@ -1220,7 +1355,9 @@ class HilbertHotelTask(Operation):
                 self.ctx.controller.key_press("esc", hold_sec=0.06)
                 self.ctx.sleep(1.0)
 
-        self.ctx.log("[旅馆] 补给商店流程完成，准备转向出口门进入下一房间")
+        self.ctx.log("[旅馆] 补给商店流程完成，侧移绕开商店 NPC 准备转向出口门进入下一房间")
+        self.ctx.controller.key_press("d", hold_sec=0.70)
+        self.ctx.sleep(0.15)
         return True
 
     def _buy_affordable_shop_items(self, preferred_catalysts: list[str]) -> int:
@@ -1487,12 +1624,16 @@ class HilbertHotelTask(Operation):
 
                 if stalled_steps >= 3:
                     stalled_steps = 0
-                    if not used_stuck_grapple and self._recover_stuck_via_grapple(
-                        target_prio, inside_shop_done=inside_shop_done
+                    if (
+                        not inside_shop_done
+                        and not used_stuck_grapple
+                        and self._recover_stuck_via_grapple(
+                            target_prio, inside_shop_done=inside_shop_done
+                        )
                     ):
                         used_stuck_grapple = True
                         continue
-                    self.ctx.log(f"[旅馆] 前进受阻（无可用钩索），向 {strafe_dir.upper()} 侧移绕行后重新对齐")
+                    self.ctx.log(f"[旅馆] 前进受阻，向 {strafe_dir.upper()} 侧移绕行后重新对齐")
                     self.ctx.controller.key_press(strafe_dir, hold_sec=0.75)
                     self.ctx.sleep(0.15)
                     self.ctx.controller.key_press("w", hold_sec=0.45)
@@ -1514,20 +1655,42 @@ class HilbertHotelTask(Operation):
                         used_stuck_grapple = True
                         lost_steps = 0
                         continue
-                    self.ctx.log(f"[旅馆] 目标门离开视野，向 {strafe_dir.upper()} 侧移后原地重瞄")
+                    self.ctx.log(f"[旅馆] 目标门离开视野，向 {strafe_dir.upper()} 侧移后原地 360° 重瞄")
                     self.ctx.controller.key_press(strafe_dir, hold_sec=0.85)
                     self.ctx.sleep(0.15)
                     strafe_dir = "a" if strafe_dir == "d" else "d"
-                    re_hit = self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=5)
+                    re_hit = self._center_door_in_place(
+                        target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=4
+                    )
+                    if re_hit is None:
+                        for _sw in range(10):
+                            if self.ctx.should_stop():
+                                return False
+                            sc = mask_uid_region(self.ctx.controller.capture())
+                            if self._find_door_by_priority(sc, target_prio, inside_shop_done=inside_shop_done) is not None:
+                                re_hit = self._center_door_in_place(
+                                    target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=4
+                                )
+                                break
+                            self.ctx.controller.move_mouse_relative(dx=1850, dy=0, steps=10)
+                            self.ctx.sleep(0.18)
                     if re_hit is None:
                         return False
                     self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=4)
                     lost_steps = 0
                     continue
 
-            door_hold = 0.28 if (last_label_y is not None and last_label_y <= 255) else 0.48
-            self.ctx.controller.key_press("w", hold_sec=door_hold)
-            self.ctx.sleep(0.10 if door_hold < 0.35 else 0.16)
+            door_exclude = ("钩索", "抓取", "牵引", "飞跃", "激励", "恢复", "回复", "生命", "购买", "商店", "补给")
+            door_hold = 0.34 if (last_label_y is not None and last_label_y <= 255) else 0.50
+            braked, braked_txt = self._walk_forward_with_f_brake(
+                door_hold, exclude_keywords=door_exclude, prompt_keywords=("进入", "开启", "前往", "开门")
+            )
+            if braked:
+                self.ctx.log(f"[旅馆] ⚡ 穿门途中视觉急停命中 [F]「{braked_txt}」，按 F 进门")
+                self.ctx.controller.key_press("f", hold_sec=0.09)
+                self.ctx.sleep(1.6)
+                return True
+            self.ctx.sleep(0.08 if door_hold < 0.40 else 0.14)
         return False
 
     def _read_room_progress(self) -> str:

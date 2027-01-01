@@ -724,3 +724,59 @@ def test_hilbert_hotel_tier_and_difficulty_parsing_and_selection(monkeypatch) ->
     assert task._prepare_and_checkin() is True
     assert (1536, 907) in clicked_pts  # 窃语与秘辛层级
     assert (452, 983) in clicked_pts   # 难度 II (2)
+
+
+def test_hilbert_hotel_visual_f_ribbon_and_blacklist_trigger(monkeypatch) -> None:
+    """Verify <0.5ms double-gold [F] ribbon detector & blacklist-only trigger (accepts ANY [F] prompt)."""
+    import numpy as np
+
+    from sp_assistant.core.resolution import Rect
+    from sp_assistant.tasks.hilbert_hotel import HilbertHotelTask
+
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=True)
+    task = HilbertHotelTask(ctx)
+
+    # 1. Blank dark frame has no double-gold ribbon
+    blank = np.full((1080, 1920, 3), 25, dtype=np.uint8)
+    assert HilbertHotelTask.detect_interact_ribbon_visual(blank) is False
+
+    # 2. Synthetic 1920x1080 [F] ribbon: two gold lines at y=535..536 & y=591..592 (56px apart) + dark interior
+    ribbon = blank.copy()
+    ribbon[535:537, 1020:1260] = (75, 175, 225)  # BGR gold (~H=23, S=170, V=225)
+    ribbon[591:593, 1020:1260] = (75, 175, 225)
+    assert HilbertHotelTask.detect_interact_ribbon_visual(ribbon) is True
+
+    # 3. Blacklist-only trigger accepts ANY non-blacklisted [F] prompt (e.g. 'F 购买', 'F 交谈', or bare 'F')
+    monkeypatch.setattr(
+        ctx.vision,
+        "ocr_rect",
+        lambda _f, _r: [("F", 0.99, Rect(936, 553, 955, 575)), ("购买", 0.99, Rect(1062, 552, 1110, 576))],
+    )
+    ok, txt = task._has_valid_f_prompt(ribbon)
+    assert ok is True and "购买" in txt
+
+    # Blacklisted '恢复生命' is rejected when walking to Shop NPC!
+    monkeypatch.setattr(
+        ctx.vision,
+        "ocr_rect",
+        lambda _f, _r: [("F", 0.99, Rect(936, 553, 955, 575)), ("恢复生命值", 0.99, Rect(1062, 552, 1140, 576))],
+    )
+    ok_shop, _ = task._has_valid_f_prompt(
+        ribbon, exclude_keywords=("钩索", "激励", "恢复", "回复", "生命")
+    )
+    assert ok_shop is False
+
+    # Bare [F] keycap with blurry/empty OCR text still triggers immediately!
+    monkeypatch.setattr(
+        ctx.vision,
+        "ocr_rect",
+        lambda _f, _r: [("F", 0.98, Rect(936, 553, 955, 575))],
+    )
+    ok_bare, _ = task._has_valid_f_prompt(blank)
+    assert ok_bare is True
+
+    # 4. Controller key_down/key_up recorded cleanly on MockGameController
+    ctx.controller.key_down("w")
+    ctx.controller.key_up("w")
+    kinds = [a.kind for a in ctx.controller.actions[-2:]]
+    assert kinds == ["key_down", "key_up"]

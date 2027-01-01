@@ -136,6 +136,14 @@ class GameController(ABC):
     def key_press(self, key: str, hold_sec: float = 0.06) -> None:
         ...
 
+    def key_down(self, key: str) -> None:
+        """Press and hold a keyboard key (caller MUST pair with key_up in try/finally)."""
+        self.key_press(key, hold_sec=0.04)
+
+    def key_up(self, key: str) -> None:
+        """Release a keyboard key previously held via key_down."""
+        return None
+
     @abstractmethod
     def mouse_wheel(self, delta: int, pt: Point | None = None) -> None:
         ...
@@ -231,6 +239,12 @@ class MockGameController(GameController):
 
     def key_press(self, key: str, hold_sec: float = 0.06) -> None:
         self.actions.append(RecordedAction("key_press", {"key": key.lower(), "hold": hold_sec}))
+
+    def key_down(self, key: str) -> None:
+        self.actions.append(RecordedAction("key_down", {"key": key.lower()}))
+
+    def key_up(self, key: str) -> None:
+        self.actions.append(RecordedAction("key_up", {"key": key.lower()}))
 
     def mouse_wheel(self, delta: int, pt: Point | None = None) -> None:
         payload = {"delta": delta}
@@ -831,6 +845,23 @@ class Win32GameController(GameController):
         self._ensure_foreground()
         self._send_key_input(vk, key_up=False)
         time.sleep(max(0.03, hold_sec))
+        self._send_key_input(vk, key_up=True)
+
+    def key_down(self, key: str) -> None:
+        if sys.platform != "win32":
+            return
+        vk = KEY_VK_MAP.get(key.lower())
+        if vk is None:
+            raise ValueError(f"Unsupported key: {key}")
+        self._ensure_foreground()
+        self._send_key_input(vk, key_up=False)
+
+    def key_up(self, key: str) -> None:
+        if sys.platform != "win32":
+            return
+        vk = KEY_VK_MAP.get(key.lower())
+        if vk is None:
+            raise ValueError(f"Unsupported key: {key}")
         self._send_key_input(vk, key_up=True)
 
     def mouse_wheel(self, delta: int, pt: Point | None = None) -> None:
