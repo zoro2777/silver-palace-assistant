@@ -1661,23 +1661,44 @@ class HilbertHotelTask(Operation):
         discovered: list[PortalCandidate] = []
         current_sweep = 0
 
-        # Phase 1: Pure IN-PLACE 360° scan collecting visible portal doors (NEVER press W here!)
+        # Phase 1: Pure IN-PLACE scan (ZERO forward W) — NEVER spin away if door(s) are already visible!
         for scan_pass in range(2):
+            peeked_sibling = False
             for sweep in range(10):
                 if self.ctx.should_stop():
                     return False
                 current_sweep = sweep
                 safe = mask_uid_region(self.ctx.controller.capture())
                 hits = self.ctx.vision.ocr_rect(safe, DEFAULT_LABEL_ROI)
+                frame_doors: list[PortalCandidate] = []
                 for txt, _c, rect in hits:
                     if rect.x2 < 340 and rect.y2 < 345:
                         continue
                     prio = self.classify_door_label(txt, inside_shop_done=inside_shop_done)
                     if prio is not None:
-                        discovered.append(PortalCandidate(priority=prio, label=txt, sweep_step=sweep, rect=rect))
-                # Boss (P0) or Shop/Event (P1) is already the top priority — stop scanning immediately!
-                if any(d.priority <= 1 for d in discovered):
-                    break
+                        cand = PortalCandidate(priority=prio, label=txt, sweep_step=sweep, rect=rect)
+                        discovered.append(cand)
+                        frame_doors.append(cand)
+                if discovered:
+                    # Stop immediately if:
+                    # - Any door is already visible on the initial screen (sweep == 0), OR
+                    # - Top-priority Boss (P0) / Shop / Event (P1) was found, OR
+                    # - We already discovered >=2 distinct doors (all doors on the exit wall), OR
+                    # - Already peeked once for a sibling door, OR the found door isn't clipped at the far right edge.
+                    distinct_labels = {d.label for d in discovered}
+                    clipped_right_only = (
+                        sweep > 0
+                        and not peeked_sibling
+                        and len(distinct_labels) == 1
+                        and len(frame_doors) == 1
+                        and frame_doors[0].rect.center.x > 1450
+                    )
+                    if not clipped_right_only:
+                        break
+                    peeked_sibling = True
+                    self.ctx.controller.move_mouse_relative(dx=1100, dy=0, steps=6)
+                    self.ctx.sleep(0.18)
+                    continue
                 if sweep < 9:
                     self.ctx.controller.move_mouse_relative(dx=1850, dy=0, steps=10)
                     self.ctx.sleep(0.20)

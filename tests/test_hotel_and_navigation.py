@@ -855,3 +855,29 @@ def test_hilbert_hotel_instant_combat_detection_and_no_false_grapple_on_distant_
     assert len(combat_calls) == 1
     assert not any(a.kind == "key_press" and a.key in ("w", "f") for a in ctx.controller.actions)
 
+    # 5. When next-room doors (even P2/P3) are already visible at sweep=0, Phase 1 NEVER spins camera 360°
+    scan_calls = 0
+
+    def _ocr_visible_doors(_img, rect):
+        nonlocal scan_calls
+        if rect.x2 <= 200:
+            return [("8/12", 0.99, Rect(50, 148, 118, 185))] if scan_calls < 3 else [("9/12", 0.99, Rect(50, 148, 118, 185))]
+        scan_calls += 1
+        if scan_calls >= 3:
+            return [("9/12", 0.99, Rect(50, 148, 118, 185))]
+        return [
+            ("战斗", 0.96, Rect(820, 290, 880, 320)),
+            ("战斗·无尽", 0.95, Rect(1180, 290, 1300, 320)),
+        ]
+
+    monkeypatch.setattr(ctx.controller, "capture", lambda: blank)
+    monkeypatch.setattr(ctx.controller, "capture_fast", lambda: blank)
+    monkeypatch.setattr(ctx.vision, "ocr_rect", _ocr_visible_doors)
+    monkeypatch.setattr(ctx, "sleep", lambda _s: None)
+    ctx.controller.actions.clear()
+    moved = task._enter_next_portal_door(inside_shop_done=False)
+    assert moved is True
+    # Zero 1850px search sweeps occurred because doors were already visible on frame 0
+    assert not any(a.kind == "move_mouse_relative" and abs(a.dx or 0) >= 1500 for a in ctx.controller.actions)
+
+
