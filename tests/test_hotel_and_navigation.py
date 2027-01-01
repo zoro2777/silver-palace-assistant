@@ -652,7 +652,10 @@ def test_hilbert_hotel_mid_run_resume_from_room3(monkeypatch) -> None:
     assert lobby_called == []
     assert checkin_called == []
     assert cleared_rooms == [3, 4, 5]
-    assert task.ALIGN_TARGET_X == 985
+    assert task.ALIGN_TARGET_X == 800
+    assert task.target_align_x_for_y(300, is_door=True) == 860
+    assert task.target_align_x_for_y(230, is_door=True) == 785
+    assert task.target_align_x_for_y(160, is_door=True) == 720
 
 
 def test_hilbert_hotel_tier_and_difficulty_parsing_and_selection(monkeypatch) -> None:
@@ -780,3 +783,14 @@ def test_hilbert_hotel_visual_f_ribbon_and_blacklist_trigger(monkeypatch) -> Non
     ctx.controller.key_up("w")
     kinds = [a.kind for a in ctx.controller.actions[-2:]]
     assert kinds == ["key_down", "key_up"]
+
+    # 5. Visual viewport motion diff detects wall/door-leaf collision & portal glow locates open doorway
+    assert HilbertHotelTask.compute_viewport_motion_diff(blank, blank) == 0.0
+    moved_frame = blank.copy()
+    moved_frame[250:750, 400:1500] = 180
+    assert HilbertHotelTask.compute_viewport_motion_diff(blank, moved_frame) > 50.0
+
+    portal = blank.copy()
+    portal[360:720, 740:900] = (235, 235, 235)  # Bright white glowing doorway centered around x=820
+    glow_x = HilbertHotelTask.detect_portal_glow_x(portal, around_x=850)
+    assert glow_x is not None and 810 <= glow_x <= 830

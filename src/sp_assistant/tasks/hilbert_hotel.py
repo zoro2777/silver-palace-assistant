@@ -102,8 +102,25 @@ class HilbertHotelTask(Operation):
     GRAPPLE_KEYWORDS = ("钩索", "抓取", "牵引", "飞跃")
     GRAPPLE_KEY = "f"
     GRAPPLE_ROI = Rect(480, 60, 1440, 340)
-    # Third-person character stands slightly right of screen center (960) -> align targets to 985px
-    ALIGN_TARGET_X = 985
+    # Third-person over-the-left-shoulder camera: character stands at x≈650..720 (LEFT of 960 center!).
+    # Distant targets converge toward ~860; close doorways must align near x≈720 directly ahead of the character.
+    ALIGN_TARGET_X = 800
+
+    @classmethod
+    def target_align_x_for_y(cls, label_y: int | None = None, *, is_door: bool = True) -> int:
+        """Perspective-corrected screen X directly ahead of the left-offset character (x≈650)."""
+        if label_y is None:
+            return cls.ALIGN_TARGET_X
+        if is_door:
+            if label_y > 270:
+                return 860
+            if label_y > 200:
+                return 785
+            return 720
+        # In-room NPCs / tables (wider interaction radius)
+        if label_y > 270:
+            return 870
+        return 800
     # Tight ROI around live-calibrated [F] (936..955, 553..575) + prompt ribbon (1020..1360, 535..592)
     INTERACT_PROMPT_ROI = Rect(890, 485, 1400, 655)
     # Default blacklist for "press F on any interact prompt" — only skip grapple & optional buff
@@ -856,7 +873,7 @@ class HilbertHotelTask(Operation):
             if hit is None:
                 return last_hit
             last_hit = hit
-            err_x = hit[1].center.x - self.ALIGN_TARGET_X
+            err_x = hit[1].center.x - self.target_align_x_for_y(hit[1].center.y, is_door=True)
             if abs(err_x) <= tol_px:
                 return hit
             turn_dx = max(-1500, min(1500, int(err_x * 2.6)))
@@ -870,10 +887,10 @@ class HilbertHotelTask(Operation):
         *,
         inside_shop_done: bool = False,
         roi: Rect = DEFAULT_LABEL_ROI,
-        tol_px: int = 60,
-        max_steps: int = 3,
+        tol_px: int = 55,
+        max_steps: int = 5,
     ) -> tuple[str, Rect] | None:
-        """BetterGI-style lateral A/D alignment: slide character onto doorway centerline (fast convergence)."""
+        """BetterGI-style lateral A/D alignment: slide left-offset character (x≈650) squarely in front of doorway."""
         last_hit: tuple[str, Rect] | None = None
         prev_abs_err: int | None = None
         for _ in range(max_steps):
@@ -884,17 +901,18 @@ class HilbertHotelTask(Operation):
             if hit is None:
                 return last_hit
             last_hit = hit
-            err_x = hit[1].center.x - self.ALIGN_TARGET_X
+            target_x = self.target_align_x_for_y(hit[1].center.y, is_door=True)
+            err_x = hit[1].center.x - target_x
             if abs(err_x) <= tol_px:
                 return hit
-            if abs(err_x) > 220 or (prev_abs_err is not None and abs(err_x) >= prev_abs_err - 10):
-                # Finish fine-centering with camera if door is far away or strafe saturated
+            if abs(err_x) > 380 or (prev_abs_err is not None and abs(err_x) >= prev_abs_err - 8):
+                # Finish fine-centering with camera if door is very far off or strafe saturated
                 return self._center_door_in_place(
                     target_priority, inside_shop_done=inside_shop_done, roi=roi, tol_px=65, max_turns=3
                 )
             prev_abs_err = abs(err_x)
             strafe_key = "d" if err_x > 0 else "a"
-            hold = max(0.18, min(0.36, abs(err_x) / 520.0))
+            hold = max(0.18, min(0.42, abs(err_x) / 480.0))
             self.ctx.controller.key_press(strafe_key, hold_sec=hold)
             self.ctx.sleep(0.14)
         return last_hit
@@ -981,7 +999,7 @@ class HilbertHotelTask(Operation):
             if hit is None:
                 return last_hit
             last_hit = hit
-            err_x = hit[1].center.x - self.ALIGN_TARGET_X
+            err_x = hit[1].center.x - self.target_align_x_for_y(hit[1].center.y, is_door=False)
             if abs(err_x) <= tol_px:
                 return hit
             turn_dx = max(-1500, min(1500, int(err_x * 2.6)))
@@ -1202,7 +1220,7 @@ class HilbertHotelTask(Operation):
             cur = self._find_matching_label(safe, label_keywords)
             if cur is not None:
                 miss_streak = 0
-                if abs(cur[1].center.x - self.ALIGN_TARGET_X) > 65:
+                if abs(cur[1].center.x - self.target_align_x_for_y(cur[1].center.y, is_door=False)) > 70:
                     self._center_target_in_place(label_keywords, tol_px=45, max_turns=4)
                     post_turn = mask_uid_region(self.ctx.controller.capture())
                     has_post_f, post_prompt = self._has_valid_f_prompt(
@@ -1464,6 +1482,86 @@ class HilbertHotelTask(Operation):
             acted = True
         return acted
 
+    @staticmethod
+    def compute_viewport_motion_diff(frame_a: np.ndarray, frame_b: np.ndarray) -> float:
+        """Measure mean pixel motion in central 3D viewport (excluding HUD) to detect wall/door-leaf collisions."""
+        if frame_a is None or frame_b is None or frame_a.size == 0 or frame_b.size == 0:
+            return 999.0
+        fh = min(frame_a.shape[0], frame_b.shape[0])
+        fw = min(frame_a.shape[1], frame_b.shape[1])
+        y1, y2 = int(fh * 0.18), int(fh * 0.80)
+        x1, x2 = int(fw * 0.20), int(fw * 0.82)
+        if x2 <= x1 or y2 <= y1:
+            return 999.0
+        return float(cv2.absdiff(frame_a[y1:y2, x1:x2], frame_b[y1:y2, x1:x2]).mean())
+
+    @staticmethod
+    def detect_portal_glow_x(safe_img: np.ndarray, around_x: int = 985) -> int | None:
+        """Locate the horizontal center of an open portal's bright-white doorway glow below the overhead label.
+
+        Helps steer around dark inward-swinging wooden door leaves straight into the open glowing doorway.
+        """
+        if safe_img is None or safe_img.size == 0:
+            return None
+        fh, fw = safe_img.shape[:2]
+        x1 = max(200, min(fw - 1, int(around_x) - 360))
+        x2 = max(x1 + 1, min(fw - 200, int(around_x) + 360))
+        y1, y2 = max(0, min(fh, 310)), max(0, min(fh, 760))
+        crop = safe_img[y1:y2, x1:x2]
+        if crop.size == 0:
+            return None
+        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+        glow = (hsv[:, :, 2] >= 205) & (hsv[:, :, 1] <= 50)
+        if int(glow.sum()) < 700:
+            return None
+        col_counts = glow.sum(axis=0)
+        active_cols = np.where(col_counts >= 18)[0]
+        if active_cols.size < 20 or active_cols.size > 480:
+            return None
+        return int(x1 + float(np.median(active_cols)))
+
+    def _escape_door_trap(
+        self,
+        target_prio: int,
+        strafe_dir: str,
+        *,
+        inside_shop_done: bool = False,
+        reason: str = "门板/墙体受阻",
+    ) -> bool:
+        """Escape an inward-swinging door-leaf V-trap: ALWAYS back out with S FIRST, then strafe & 360° re-aim."""
+        self.ctx.log(
+            f"[旅馆] 🚧 检测到{reason}，执行防卡门脱困：先长按 S 后退退出门板死角 → 向 {strafe_dir.upper()} 绕门重瞄"
+        )
+        # 1. Back straight out of the V-pocket between wall & open door leaf
+        self.ctx.controller.key_press("s", hold_sec=0.85)
+        self.ctx.sleep(0.15)
+        # 2. Sidestep toward the open side of the doorway (alternating D / A across retries)
+        self.ctx.controller.key_press(strafe_dir, hold_sec=0.90)
+        self.ctx.sleep(0.15)
+        self.ctx.controller.key_press("w", hold_sec=0.25)
+        self.ctx.sleep(0.14)
+
+        # 3. Re-acquire the target door in place (current view first, then 360° sweep)
+        re_hit = self._center_door_in_place(
+            target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=4
+        )
+        if re_hit is None:
+            for _sw in range(10):
+                if self.ctx.should_stop():
+                    return False
+                sc = mask_uid_region(self.ctx.controller.capture())
+                if self._find_door_by_priority(sc, target_prio, inside_shop_done=inside_shop_done) is not None:
+                    re_hit = self._center_door_in_place(
+                        target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=4
+                    )
+                    break
+                self.ctx.controller.move_mouse_relative(dx=1850, dy=0, steps=10)
+                self.ctx.sleep(0.18)
+        if re_hit is None:
+            return False
+        self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=3)
+        return True
+
     def _enter_next_portal_door(self, *, inside_shop_done: bool = False) -> bool:
         """Scan IN PLACE (ZERO forward W) to discover doors, pick highest priority, center IN PLACE, and walk."""
         if self.ctx.dry_run:
@@ -1540,14 +1638,15 @@ class HilbertHotelTask(Operation):
 
         self.ctx.log(f"[旅馆] 已通过镜头+左右平移对齐「{centered[0]}」正中 (P{target_prio}, x={centered[1].center.x})，开始直走")
 
-        # Phase 3: Walk strictly straight (W), A/D re-center on drift, grapple recovery if stuck
+        # Phase 3: Walk strictly straight (W), portal-glow steer, visual collision V-trap escape, grapple if stuck
         stalled_steps = 0
+        blocked_steps = 0
         lost_steps = 0
         last_label_y: int | None = None
         strafe_dir = "d"
         used_grapple = False
         used_stuck_grapple = False
-        for _ in range(20):
+        for _ in range(22):
             if self.ctx.should_stop():
                 return False
             safe = mask_uid_region(self.ctx.controller.capture())
@@ -1612,10 +1711,21 @@ class HilbertHotelTask(Operation):
 
             if cur_hit is not None:
                 lost_steps = 0
-                err_x = cur_hit[1].center.x - self.ALIGN_TARGET_X
-                if abs(err_x) > 85:
-                    # BetterGI A/D strafe back to doorway centerline (converges in <=2 taps, then walks W!)
-                    self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=2)
+                aim_x = cur_hit[1].center.x
+                # When close to the door, refine aim toward the bright white open portal glow (avoid dark door leaf!)
+                if cur_hit[1].center.y <= 255:
+                    glow_x = self.detect_portal_glow_x(safe, cur_hit[1].center.x)
+                    if glow_x is not None and abs(glow_x - cur_hit[1].center.x) <= 260:
+                        aim_x = glow_x
+                target_x = self.target_align_x_for_y(cur_hit[1].center.y, is_door=True)
+                err_x = aim_x - target_x
+                if abs(err_x) > 70:
+                    if aim_x != cur_hit[1].center.x:
+                        strafe_k = "d" if err_x > 0 else "a"
+                        self.ctx.controller.key_press(strafe_k, hold_sec=max(0.16, min(0.36, abs(err_x) / 480.0)))
+                        self.ctx.sleep(0.12)
+                    else:
+                        self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=3)
                 if last_label_y is not None and abs(cur_hit[1].center.y - last_label_y) <= 10:
                     stalled_steps += 1
                 else:
@@ -1624,6 +1734,7 @@ class HilbertHotelTask(Operation):
 
                 if stalled_steps >= 3:
                     stalled_steps = 0
+                    blocked_steps = 0
                     if (
                         not inside_shop_done
                         and not used_stuck_grapple
@@ -1633,51 +1744,35 @@ class HilbertHotelTask(Operation):
                     ):
                         used_stuck_grapple = True
                         continue
-                    self.ctx.log(f"[旅馆] 前进受阻，向 {strafe_dir.upper()} 侧移绕行后重新对齐")
-                    self.ctx.controller.key_press(strafe_dir, hold_sec=0.75)
-                    self.ctx.sleep(0.15)
-                    self.ctx.controller.key_press("w", hold_sec=0.45)
-                    self.ctx.sleep(0.15)
+                    escaped = self._escape_door_trap(
+                        target_prio, strafe_dir, inside_shop_done=inside_shop_done, reason="靠近门时位移停滞"
+                    )
                     strafe_dir = "a" if strafe_dir == "d" else "d"
-                    self._center_door_in_place(target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=4)
-                    self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=4)
+                    if not escaped:
+                        return False
                     continue
             else:
                 lost_steps += 1
-                max_lost = 7 if (last_label_y is not None and last_label_y <= 220) else 4
-                if lost_steps == 5 and max_lost == 7:
-                    self.ctx.controller.key_press(strafe_dir, hold_sec=0.35)
-                    strafe_dir = "a" if strafe_dir == "d" else "d"
+                max_lost = 4 if (last_label_y is not None and last_label_y <= 220) else 3
                 if lost_steps >= max_lost:
-                    if not used_stuck_grapple and self._recover_stuck_via_grapple(
-                        target_prio, inside_shop_done=inside_shop_done
+                    if (
+                        not inside_shop_done
+                        and not used_stuck_grapple
+                        and self._recover_stuck_via_grapple(
+                            target_prio, inside_shop_done=inside_shop_done
+                        )
                     ):
                         used_stuck_grapple = True
                         lost_steps = 0
                         continue
-                    self.ctx.log(f"[旅馆] 目标门离开视野，向 {strafe_dir.upper()} 侧移后原地 360° 重瞄")
-                    self.ctx.controller.key_press(strafe_dir, hold_sec=0.85)
-                    self.ctx.sleep(0.15)
-                    strafe_dir = "a" if strafe_dir == "d" else "d"
-                    re_hit = self._center_door_in_place(
-                        target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=4
+                    escaped = self._escape_door_trap(
+                        target_prio, strafe_dir, inside_shop_done=inside_shop_done, reason="目标门离开视野/被门板遮挡"
                     )
-                    if re_hit is None:
-                        for _sw in range(10):
-                            if self.ctx.should_stop():
-                                return False
-                            sc = mask_uid_region(self.ctx.controller.capture())
-                            if self._find_door_by_priority(sc, target_prio, inside_shop_done=inside_shop_done) is not None:
-                                re_hit = self._center_door_in_place(
-                                    target_prio, inside_shop_done=inside_shop_done, tol_px=120, max_turns=4
-                                )
-                                break
-                            self.ctx.controller.move_mouse_relative(dx=1850, dy=0, steps=10)
-                            self.ctx.sleep(0.18)
-                    if re_hit is None:
-                        return False
-                    self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=4)
+                    strafe_dir = "a" if strafe_dir == "d" else "d"
                     lost_steps = 0
+                    blocked_steps = 0
+                    if not escaped:
+                        return False
                     continue
 
             door_exclude = ("钩索", "抓取", "牵引", "飞跃", "激励", "恢复", "回复", "生命", "购买", "商店", "补给")
@@ -1691,6 +1786,24 @@ class HilbertHotelTask(Operation):
                 self.ctx.sleep(1.6)
                 return True
             self.ctx.sleep(0.08 if door_hold < 0.40 else 0.14)
+
+            # Fast 1-step visual collision detector: if W produced near-zero viewport change, escape V-trap immediately!
+            after_w = mask_uid_region(self.ctx.controller.capture_fast())
+            motion_diff = self.compute_viewport_motion_diff(safe, after_w)
+            if motion_diff < 4.5:
+                blocked_steps += 1
+                if motion_diff < 2.8 or blocked_steps >= 2:
+                    self.ctx.log(f"[旅馆] 🧱 视觉碰撞检测触发（前进画面变化仅 {motion_diff:.2f}），立即执行 S 后退绕门脱困")
+                    blocked_steps = 0
+                    stalled_steps = 0
+                    escaped = self._escape_door_trap(
+                        target_prio, strafe_dir, inside_shop_done=inside_shop_done, reason="顶到门板/门框"
+                    )
+                    strafe_dir = "a" if strafe_dir == "d" else "d"
+                    if not escaped:
+                        return False
+            else:
+                blocked_steps = 0
         return False
 
     def _read_room_progress(self) -> str:
