@@ -1,28 +1,26 @@
 # Silver Palace Assistant 架构设计说明
 
-## 1. 设计灵感来源
+## 1. 模块架构总览
 
-本项目综合了工作区内 4 套成熟开源游戏自动化工具的核心优点：
+本项目是面向《白银之城》（Silver Palace）的非侵入式 Windows 桌面视觉自动化助手，核心分为五层：
 
-| 模块 | 参考项目 | 本项目实现 |
+| 层级 | 模块路径 | 职责说明 |
 | :--- | :--- | :--- |
-| **画面建档与自动跳屏** | `ZenlessZoneZero-OneDragon (zzz_o)` | `assets/game_data/screen_info/*.yml` + `ScreenRegistry.find_route` (BFS) |
-| **状态机任务编排** | `ZenlessZoneZero-OneDragon (zzz_o)` | `core/operation.py` (`@operation_node` / `@node_from` + 急停/暂停) |
-| **社区配队与排轴战斗** | `ZenlessZoneZero-OneDragon (zzz_o)` | `assets/game_data/characters/*.yml` + `teams/*.yml` + `AutoBattleOperator` |
-| **Fluent 桌面界面** | `ZenlessZoneZero-OneDragon (zzz_o)` | `PySide6` + `pyside6-fluent-widgets`（5 大功能页 + `QThread` 异步执行） |
-| **结构化 CLI 与运维** | `March7thAssistant (m7a)` | `sp-assistant` (`--json` 输出、任务独立运行、Webhook 推送) |
-| **Win32 低延迟截屏与控制** | `BetterGI` & `hsr-collect-agent` | `core/win_controller.py`（DPI 感知 + `BitBlt`/`PrintWindow` + 前台安全 `SendInput`） |
+| **硬件抽象与窗口控制** | `src/sp_assistant/core/win_controller.py`、`audio_detector.py` | 仅使用标准 Win32 API（DPI 感知、`PrintWindow`/`BitBlt`、`PostMessageW` 2D 静默后台与 `SendInput` 3D 前台作用域）及 WASAPI Loopback 48kHz 音频瞬态检测。 |
+| **视觉与安全护栏** | `src/sp_assistant/core/vision.py`、`resolution.py`、`redline_guard.py`、`screen.py` | 1080p 逻辑坐标归一化、RapidOCR/OpenCV 模板匹配、屏幕路由图（`assets/game_data/screen_info/*.yml` + BFS）以及全局充值/抽卡/晶体红线拦截。 |
+| **状态机与一条龙编排** | `src/sp_assistant/core/operation.py`、`context.py`、`config.py` | `@operation_node` / `@node_from` 声明式任务图、急停/暂停控制、多账号配置管理（`config/01/`）与智能日常活跃度规划。 |
+| **自动战斗与玩法任务** | `src/sp_assistant/combat/`、`src/sp_assistant/tasks/` | 社区排轴条件状态机、音画融合红黄光反击、26 副本自动刷体力、希尔伯特旅馆全流程（含高难启示模板+长按自建库定轨、50Hz 视觉急停、防卡门、住宿激励）、城市地产、商港送礼/漫步、咖啡工坊与红藤秘弈。 |
+| **Fluent GUI 与热更新** | `src/sp_assistant/gui/`、`updater.py` | PySide6 + QFluentWidgets 桌面端、左下角半透明悬浮 HUD、全局热键（`F9`/`F10`）以及 GitHub Releases 在线热更新器。 |
 
-## 2. 1080p 基准与多分辨率演进路线
+## 2. 1080p 逻辑坐标基准与多分辨率适配
 
-- 所有 `screen_info` 的 `pc_rect` 统一采用 `1920×1080` 逻辑坐标。
+- 所有 `assets/game_data/screen_info/*.yml` 的 `pc_rect` 统一采用 `1920×1080` 逻辑坐标。
 - `ResolutionProfile` 负责：
-  1. 截图阶段：若客户区非 `1920×1080` 且 `auto_scale_resolution: true`，将截图归一化缩放至 `1920×1080` 供模板匹配与 OCR 复用；
-  2. 点击阶段：将 `1080p` 逻辑坐标按 `scale_x / scale_y` 实时映射到真实窗口客户区像素，再经 `client_left / client_top` 换算为物理屏幕坐标。
-- 后续拓展超宽屏（21:9）或异形比例时，只需在 `ResolutionProfile` 中增加锚点对齐模式（左/中/右/四边锚定），无需重写任务代码。
+  1. **截图归一化**：当客户区非 `1920×1080` 且开启 `auto_scale_resolution` 时，将截图缩放至 `1920×1080` 供模板匹配与 OCR 复用；
+  2. **输入映射**：将 `1080p` 逻辑坐标按 `scale_x / scale_y` 实时换算至实际窗口客户区坐标，再叠加 `client_left / client_top` 转为物理屏幕坐标。
 
-## 3. 实机校准流程（Phase 0 → Phase 1 → Phase 2）
+## 3. 离线校验与开发调试流程
 
-1. **Phase 0（环境验证）**：打开《白银之城》1920×1080 窗口模式，运行 `sp-assistant probe --json`，确认 `window_found=true`、`capture_ok=true` 且截图非黑屏。
-2. **Phase 1（UI 坐标建档）**：用 `captures/` 下的 1080p 实机截图依次核对 `screen_info/*.yml` 的 `pc_rect` 与文字/模板，将已验证项标记 `calibrated: true`。
-3. **Phase 2（战斗排轴调优）**：在 `assets/game_data/teams/*.yml` 中按社区最新配队和角色技能冷却微调排轴，并用 `sp-assistant combat-sim` 离线校验后再上实机测试。
+1. **环境探针**：打开《白银之城》`1920×1080` 窗口化/无边框模式，运行 `sp-assistant probe --json` 验证窗口识别与非黑屏截屏。
+2. **离线回归测试**：提交前运行 `ruff check src tests` 与 `pytest -q`，确保所有核心状态机、视觉算法、配置与 GUI 冒烟测试通过。
+3. **打包发布**：运行 `.\build_release.ps1` 自动构建 `--onedir` 便携包、执行真实 Qt 窗口冒烟验证并生成带 SHA256 的发行压缩包。

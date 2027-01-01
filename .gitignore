@@ -11,6 +11,7 @@ build/
 
 # Runtime local data & user secrets
 config/0*/
+config/hotel_revelation_cache/
 config/local*.yml
 config/local*.yaml
 cache/
@@ -25,6 +26,7 @@ captures/
 *.jpeg
 !docs/**/*.png
 !assets/templates/**/*.png
+!assets/icons/**/*.png
 
 # IDE
 .vscode/
