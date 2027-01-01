@@ -317,7 +317,7 @@ def test_property_assist_one_click_claim_and_dispatch(monkeypatch) -> None:
     monkeypatch.setattr(
         ctx.vision,
         "find_text",
-        lambda *a, **kw: type("H", (), {"found": False, "center": None, "matched_text": ""})(),
+        lambda *a, **kw: type("H", (), {"found": False, "center": None, "text": ""})(),
     )
 
     res = task.reassign_assistants()
@@ -326,6 +326,60 @@ def test_property_assist_one_click_claim_and_dispatch(monkeypatch) -> None:
     assert (1400, 960) in clicked_pts  # 一键领取
     assert (1650, 960) in clicked_pts  # 一键协助
     assert (1695, 915) not in clicked_pts  # NEVER 召回
+
+
+def test_property_assist_report_modal_clicks_one_click_assist(monkeypatch) -> None:
+    """Verify clicking top-right badge opens '协助报告' modal and clicks '一键协助' (never blank-dismiss!)."""
+    import numpy as np
+
+    from sp_assistant.core.resolution import Point, Rect
+    from sp_assistant.tasks.property_income import PropertyIncomeTask
+
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=False)
+    task = PropertyIncomeTask(ctx)
+
+    state = {"screen": "property_main"}  # property_main -> assist_report -> property_dispatched
+    clicked_pts: list[tuple[int, int]] = []
+
+    monkeypatch.setattr(ctx, "sleep", lambda sec: None)
+    monkeypatch.setattr(ctx.controller, "capture", lambda: np.zeros((1080, 1920, 3), dtype=np.uint8))
+    monkeypatch.setattr(ctx.controller, "key_press", lambda *a, **kw: None)
+    monkeypatch.setattr(task, "_dismiss_reward_toast_if_present", lambda: False)
+
+    def _fake_click(pt: Point, button: str = "left", hold_sec: float = 0.05) -> None:
+        clicked_pts.append((pt.x, pt.y))
+        if pt.x >= 1790 and pt.y <= 230:
+            state["screen"] = "assist_report"
+        elif 1150 <= pt.x <= 1280 and 950 <= pt.y <= 1020:
+            state["screen"] = "property_dispatched"
+
+    monkeypatch.setattr(ctx.controller, "click", _fake_click)
+
+    def _fake_find_text(_frame, rect: Rect, target: str, **_kw):
+        if target == "协助完成" and state["screen"] == "property_main":
+            return type("H", (), {"found": True, "center": Point(1675, 170), "text": "协助完成，可领取奖励"})()
+        if target == "协助报告" and state["screen"] == "assist_report":
+            return type("H", (), {"found": True, "center": Point(960, 240), "text": "协助报告"})()
+        return type("H", (), {"found": False, "center": None, "text": ""})()
+
+    def _fake_ocr_rect(_frame, rect: Rect):
+        if state["screen"] == "assist_report" and rect.y1 >= 800:
+            return [
+                ("关闭", 1.0, Rect(678, 970, 735, 1007)),
+                ("一键协助", 1.0, Rect(1171, 974, 1261, 1005)),
+            ]
+        return []
+
+    monkeypatch.setattr(ctx.vision, "find_text", _fake_find_text)
+    monkeypatch.setattr(ctx.vision, "ocr_rect", _fake_ocr_rect)
+
+    res = task.reassign_assistants()
+    assert res.data["claimed_assist"] is True
+    assert res.data["one_click_assist"] is True
+    assert state["screen"] == "property_dispatched"
+    assert (1216, 989) in clicked_pts  # 一键协助 inside 协助报告
+    assert (706, 988) not in clicked_pts  # NEVER 关闭
+    assert (960, 910) not in clicked_pts  # NEVER blank-dismiss 协助报告
 
 
 def test_affinity_gift_multi_click_spillover_on_second_slot(monkeypatch) -> None:

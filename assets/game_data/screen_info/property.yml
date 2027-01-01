@@ -28,6 +28,11 @@ area_list:
     pc_rect: [96, 58, 230, 102]
     text: 协助总览
     calibrated: true
+  - area_name: 协助报告标题
+    id_mark: false
+    pc_rect: [820, 190, 1100, 290]
+    text: 协助报告
+    calibrated: true
   - area_name: 协助上限状态区
     id_mark: false
     pc_rect: [1560, 120, 1870, 185]

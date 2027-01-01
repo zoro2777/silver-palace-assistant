@@ -14,8 +14,8 @@ class PropertyIncomeTask(Operation):
     TASK_ID = "property_income"
     TASK_NAME = "房产收租与派驻"
 
-    ASSIST_CLAIM_KEYWORDS = ("一键领取", "全部领取", "领取全部", "领取奖励")
-    ASSIST_DISPATCH_KEYWORDS = ("一键协助", "再次协助", "一键派遣")
+    ASSIST_CLAIM_KEYWORDS = ("一键领取", "键领取", "全部领取", "领取全部", "领取奖励")
+    ASSIST_DISPATCH_KEYWORDS = ("一键协助", "键协助", "再次协助", "一键派遣")
 
     def __init__(self, ctx: SPContext) -> None:
         super().__init__(ctx, op_name=self.TASK_NAME)
@@ -37,6 +37,26 @@ class PropertyIncomeTask(Operation):
         title_area = self.ctx.screen_registry.get_area("property", "协助总览标题")
         return self.ctx.vision.find_text(safe_frame, title_area.rect, "协助总览", lcs_threshold=0.6).found
 
+    def _is_on_assist_report(self, safe_frame) -> bool:
+        """Detect the '协助报告' popup modal opened when clicking top-right '协助完成，可领取奖励'."""
+        report_rect = Rect(820, 190, 1100, 290)
+        if self.ctx.vision.find_text(safe_frame, report_rect, "协助报告", lcs_threshold=0.6).found:
+            return True
+        if not self._is_on_assist_overview(safe_frame):
+            bar_area = self.ctx.screen_registry.get_area("property", "协助底部操作栏")
+            hits = self.ctx.vision.ocr_rect(safe_frame, bar_area.rect)
+            joined = " ".join(t.replace(" ", "") for t, _, _ in hits)
+            if "关闭" in joined and any(k in joined for k in self.ASSIST_DISPATCH_KEYWORDS):
+                return True
+        return False
+
+    def _click_point_with_retry_bg_fg(self, pt: Point, attempt: int) -> None:
+        if attempt >= 2 and getattr(self.ctx.controller, "background_2d", False):
+            with self.ctx.controller.foreground_scope():
+                self.ctx.controller.click(pt)
+        else:
+            self.ctx.controller.click(pt)
+
     def _find_button_in_bottom_bar(self, safe_frame, keywords: tuple[str, ...]) -> tuple[str, Point] | None:
         """Dynamically locate a bottom-bar button by OCR text (NEVER clicks '召回')."""
         bar_area = self.ctx.screen_registry.get_area("property", "协助底部操作栏")
@@ -51,7 +71,7 @@ class PropertyIncomeTask(Operation):
         # Fallback fuzzy LCS match inside the bottom bar
         for kw in keywords:
             res = self.ctx.vision.find_text(safe_frame, bar_area.rect, kw, lcs_threshold=0.6)
-            if res.found and res.center is not None and "召回" not in res.matched_text:
+            if res.found and res.center is not None and "召回" not in (res.text or ""):
                 return kw, res.center
         return None
 
@@ -72,6 +92,8 @@ class PropertyIncomeTask(Operation):
             if self.ctx.should_stop():
                 return False
             frame = mask_uid_region(self.ctx.controller.capture())
+            if self._is_on_assist_report(frame):
+                return True
             if self.ctx.vision.find_text(frame, title_area.rect, "城市地产", lcs_threshold=0.7).found:
                 # If game was already left on 协助总览 sub-screen, press Esc once to return to 城市地产 main view
                 if self._is_on_assist_overview(frame):
@@ -162,29 +184,82 @@ class PropertyIncomeTask(Operation):
         frame0 = mask_uid_region(self.ctx.controller.capture())
         has_assist_hint = self.ctx.vision.find_text(frame0, hint.rect, hint.text, lcs_threshold=0.5).found
 
-        # Always open 协助总览 via top-right assist entry so we both claim completed assists AND click 一键协助
-        if not self._is_on_assist_overview(frame0):
+        # Open assist entry (opens either '协助报告' modal when rewards are ready, or '协助总览' directly)
+        if not self._is_on_assist_report(frame0) and not self._is_on_assist_overview(frame0):
             self.ctx.log(
-                "[城市地产] 检测到协助完成提醒，打开协助总览领取奖励并执行一键协助"
+                "[城市地产] 检测到协助完成提醒，打开协助报告领取奖励并执行一键协助"
                 if has_assist_hint
                 else "[城市地产] 打开协助总览检查协助领奖与一键协助状态"
             )
-            self.ctx.click_area("property", "协助完成领奖入口", wait_sec=1.3)
-            self._dismiss_reward_toast_if_present()
+            entry_area = self.ctx.screen_registry.get_area("property", "协助完成领奖入口")
+            for open_attempt in range(3):
+                if self.ctx.should_stop():
+                    break
+                self._click_point_with_retry_bg_fg(entry_area.rect.center, open_attempt)
+                self.ctx.sleep(1.3)
+                probe = mask_uid_region(self.ctx.controller.capture())
+                if self._is_on_assist_report(probe) or self._is_on_assist_overview(probe):
+                    break
+                # Only dismiss toast if a pure reward toast ('点击空白处关闭') appeared
+                if self._dismiss_reward_toast_if_present():
+                    probe = mask_uid_region(self.ctx.controller.capture())
+                    if self._is_on_assist_report(probe) or self._is_on_assist_overview(probe):
+                        break
 
         frame = mask_uid_region(self.ctx.controller.capture())
-        if not self._is_on_assist_overview(frame):
-            # If clicking the badge first popped a direct claim overlay, dismiss once and re-open 协助总览
-            self.ctx.click_area("property", "空白处确认关闭弹窗", wait_sec=0.6)
-            frame = mask_uid_region(self.ctx.controller.capture())
-            if not self._is_on_assist_overview(frame):
-                self.ctx.click_area("property", "协助完成领奖入口", wait_sec=1.2)
-                self._dismiss_reward_toast_if_present()
-                frame = mask_uid_region(self.ctx.controller.capture())
-
         claimed_assist = False
         dispatched_assist = False
 
+        # Case 1: '协助报告' popup modal (bottom '关闭' + '一键协助'; clicking 一键协助 claims & dispatches!)
+        if self._is_on_assist_report(frame):
+            claimed_assist = True
+            self.ctx.log("[城市地产] 已打开「协助报告」弹窗，准备点击底部「一键协助」安排下一次协助")
+            for attempt in range(3):
+                if self.ctx.should_stop():
+                    break
+                dispatch_btn = self._find_button_in_bottom_bar(frame, self.ASSIST_DISPATCH_KEYWORDS)
+                if dispatch_btn is None:
+                    # Live-calibrated fallback coordinate for '一键协助' on 协助报告 (1171..1261, 974..1005)
+                    kw, pt = "一键协助", Point(1216, 989)
+                else:
+                    kw, pt = dispatch_btn
+                self.ctx.log(
+                    f"[城市地产] 协助报告检测到「{kw}」({pt.x}, {pt.y})，点击自动派出助手协助 (尝试 {attempt + 1}/3)"
+                )
+                self._click_point_with_retry_bg_fg(pt, attempt)
+                self.ctx.sleep(1.3)
+                post = mask_uid_region(self.ctx.controller.capture())
+                confirm_hit = self.ctx.vision.find_text(post, Rect(950, 560, 1340, 860), "确认", lcs_threshold=0.6)
+                if confirm_hit.found and confirm_hit.center:
+                    self._click_point_with_retry_bg_fg(confirm_hit.center, attempt)
+                    self.ctx.sleep(0.9)
+                    post = mask_uid_region(self.ctx.controller.capture())
+                self._dismiss_reward_toast_if_present()
+                if not self._is_on_assist_report(post):
+                    dispatched_assist = True
+                    frame = post
+                    break
+                frame = post
+                self.ctx.log("[城市地产] 点击「一键协助」后「协助报告」未关闭，重试点击...")
+
+            if dispatched_assist:
+                self._assist_summary = "已领取协助报告并执行一键协助（已开启下一次协助）"
+                self.ctx.log(f"[城市地产] ✅ {self._assist_summary}")
+            else:
+                close_btn = self._find_button_in_bottom_bar(frame, ("关闭",))
+                if close_btn is not None:
+                    self.ctx.controller.click(close_btn[1])
+                    self.ctx.sleep(0.8)
+                self._assist_summary = "已领取协助报告（未能触发一键协助）"
+                self.ctx.log(f"[城市地产] ⚠ {self._assist_summary}")
+
+            return NodeResult.ok(
+                reassigned=True,
+                claimed_assist=claimed_assist,
+                one_click_assist=dispatched_assist,
+            )
+
+        # Case 2: '协助总览' sub-screen (when no completed report popup was pending)
         if self._is_on_assist_overview(frame):
             # 1. If a bottom-bar 一键领取 / 全部领取 button exists, claim completed assists first
             claim_btn = self._find_button_in_bottom_bar(frame, self.ASSIST_CLAIM_KEYWORDS)
@@ -194,39 +269,48 @@ class PropertyIncomeTask(Operation):
                 self.ctx.controller.click(pt)
                 self.ctx.sleep(1.1)
                 self._dismiss_reward_toast_if_present()
-                # Neutral tap in case reward overlay didn't show standard text
-                self.ctx.controller.click(Point(960, 880))
-                self.ctx.sleep(0.6)
-                claimed_assist = True
                 frame = mask_uid_region(self.ctx.controller.capture())
+                # Claiming inside 协助总览 may open 协助报告; if so, click 一键协助 immediately!
+                if self._is_on_assist_report(frame):
+                    dispatch_btn = self._find_button_in_bottom_bar(frame, self.ASSIST_DISPATCH_KEYWORDS)
+                    pt_disp = dispatch_btn[1] if dispatch_btn is not None else Point(1216, 989)
+                    self.ctx.controller.click(pt_disp)
+                    self.ctx.sleep(1.2)
+                    dispatched_assist = True
+                    claimed_assist = True
+                    frame = mask_uid_region(self.ctx.controller.capture())
+                else:
+                    claimed_assist = True
 
             # 2. Check bottom bar for 「一键协助」 (dispatch idle assistants automatically!)
             status_area = self.ctx.screen_registry.get_area("property", "协助上限状态区")
-            for attempt in range(2):
-                dispatch_btn = self._find_button_in_bottom_bar(frame, self.ASSIST_DISPATCH_KEYWORDS)
-                if dispatch_btn is not None:
-                    kw, pt = dispatch_btn
-                    self.ctx.log(f"[城市地产] 协助总览检测到「{kw}」({pt.x}, {pt.y})，自动派出助手协助")
-                    self.ctx.controller.click(pt)
-                    self.ctx.sleep(1.2)
-                    # Handle optional confirmation modal or toast
-                    post = mask_uid_region(self.ctx.controller.capture())
-                    confirm_hit = self.ctx.vision.find_text(post, Rect(950, 560, 1340, 860), "确认", lcs_threshold=0.6)
-                    if confirm_hit.found and confirm_hit.center:
-                        self.ctx.controller.click(confirm_hit.center)
-                        self.ctx.sleep(0.9)
-                    self._dismiss_reward_toast_if_present()
-                    dispatched_assist = True
-                    frame = mask_uid_region(self.ctx.controller.capture())
-                    break
+            if not dispatched_assist:
+                for attempt in range(3):
+                    dispatch_btn = self._find_button_in_bottom_bar(frame, self.ASSIST_DISPATCH_KEYWORDS)
+                    if dispatch_btn is not None:
+                        kw, pt = dispatch_btn
+                        self.ctx.log(f"[城市地产] 协助总览检测到「{kw}」({pt.x}, {pt.y})，自动派出助手协助")
+                        self._click_point_with_retry_bg_fg(pt, attempt)
+                        self.ctx.sleep(1.2)
+                        post = mask_uid_region(self.ctx.controller.capture())
+                        confirm_hit = self.ctx.vision.find_text(
+                            post, Rect(950, 560, 1340, 860), "确认", lcs_threshold=0.6
+                        )
+                        if confirm_hit.found and confirm_hit.center:
+                            self._click_point_with_retry_bg_fg(confirm_hit.center, attempt)
+                            self.ctx.sleep(0.9)
+                        self._dismiss_reward_toast_if_present()
+                        dispatched_assist = True
+                        frame = mask_uid_region(self.ctx.controller.capture())
+                        break
 
-                status_txt = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(frame, status_area.rect))
-                if self.is_assist_quota_full(status_txt):
-                    self.ctx.log(f"[城市地产] ℹ 协助位已满（{status_txt}），无需点击一键协助")
-                    break
-                if attempt == 0:
-                    self.ctx.sleep(0.6)
-                    frame = mask_uid_region(self.ctx.controller.capture())
+                    status_txt = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(frame, status_area.rect))
+                    if self.is_assist_quota_full(status_txt):
+                        self.ctx.log(f"[城市地产] ℹ 协助位已满（{status_txt}），无需点击一键协助")
+                        break
+                    if attempt == 0:
+                        self.ctx.sleep(0.6)
+                        frame = mask_uid_region(self.ctx.controller.capture())
 
             after_status = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(frame, status_area.rect))
             if dispatched_assist:
@@ -237,11 +321,12 @@ class PropertyIncomeTask(Operation):
             else:
                 self._assist_summary = f"协助无需补派（{after_status or '已满'}）"
 
-            # Exit 协助总览 back to 城市地产 main view
-            self.ctx.controller.key_press("esc")
-            self.ctx.sleep(0.8)
+            # Exit 协助总览 back to 城市地产 main view if still inside it
+            if self._is_on_assist_overview(frame):
+                self.ctx.controller.key_press("esc")
+                self.ctx.sleep(0.8)
         else:
-            self.ctx.log("[城市地产] 未能进入协助总览界面，跳过协助操作")
+            self.ctx.log("[城市地产] 未能进入协助报告或协助总览界面，跳过协助操作")
 
         return NodeResult.ok(
             reassigned=True,
