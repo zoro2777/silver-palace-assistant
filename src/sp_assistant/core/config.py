@@ -214,7 +214,11 @@ class StaminaSettings(BaseModel):
 class HilbertHotelSettings(BaseModel):
     enabled: bool = True
     strategy: Literal["floor1_speedrun", "full_clear"] = "full_clear"
-    difficulty: Literal[1, 2, 3] = 1
+    tier: str = "摩登时代层级"
+    difficulty: int = Field(default=1, ge=1, le=5)
+    discovered_tiers: list[str] = Field(
+        default_factory=lambda: ["摩登时代层级", "窃语与秘辛层级", "辉煌岁月层级"]
+    )
     target_weekly_points: int = 3000
     max_runs: int = 8
     team_id: str = "auto"

@@ -52,10 +52,17 @@ class HilbertHotelTask(Operation):
         Rect(800, 220, 1120, 740),
         Rect(1260, 220, 1585, 740),
     )
+    TIER_POINTS: dict[str, Point] = {
+        "摩登时代层级": Point(1748, 808),
+        "窃语与秘辛层级": Point(1536, 908),
+        "辉煌岁月层级": Point(1233, 984),
+    }
     DIFFICULTY_POINTS = {
         1: Point(164, 983),
         2: Point(452, 983),
         3: Point(740, 983),
+        4: Point(1028, 983),
+        5: Point(1316, 983),
     }
     SQUAD_SLOT_CENTERS = (
         Point(1490, 875),
@@ -221,6 +228,73 @@ class HilbertHotelTask(Operation):
                 return int(m.group(1)), int(m.group(2))
         return None
 
+    @staticmethod
+    def parse_lobby_tiers(hits: list[tuple[str, float, Rect]]) -> list[tuple[str, Rect]]:
+        """Extract all selectable Hilbert Hotel category/tier buttons ('...层级') from lobby OCR hits."""
+        found: list[tuple[str, Rect]] = []
+        seen: set[str] = set()
+        for txt, _conf, rect in hits:
+            cleaned = txt.replace(" ", "").strip()
+            # Ignore top-left header/breadcrumb or room HUD text
+            if rect.x2 < 400 and rect.y2 < 320:
+                continue
+            if "层级" in cleaned and len(cleaned) >= 4:
+                tier_name = cleaned.split("难度")[0]
+                if not tier_name.endswith("层级"):
+                    tier_name = tier_name[: tier_name.rfind("层级") + 2]
+                if tier_name and tier_name not in seen:
+                    seen.add(tier_name)
+                    found.append((tier_name, rect))
+        found.sort(key=lambda item: (item[1].center.y, item[1].center.x))
+        return found
+
+    @staticmethod
+    def parse_difficulty_tabs(hits: list[tuple[str, float, Rect]]) -> dict[int, Rect]:
+        """Extract selectable difficulty tabs ('难度I'..'难度V' / '难度1'..'难度5') from the bottom bar."""
+        raw_tabs: list[tuple[str, Rect]] = []
+        for txt, _conf, rect in hits:
+            cleaned = txt.replace(" ", "").strip()
+            if rect.y1 < 900 or rect.x1 > 1420:
+                continue
+            if "难度" in cleaned:
+                raw_tabs.append((cleaned, rect))
+        raw_tabs.sort(key=lambda item: item[1].center.x)
+        if not raw_tabs:
+            return {}
+
+        # Left-to-right ordering is authoritative (immune to OCR misreading '难度II' as '难度ⅡI')
+        result: dict[int, Rect] = {}
+        roman_map = {
+            "V": 5, "Ⅴ": 5, "5": 5,
+            "IV": 4, "Ⅳ": 4, "4": 4,
+            "III": 3, "Ⅲ": 3, "3": 3,
+            "II": 2, "Ⅱ": 2, "2": 2,
+            "I": 1, "Ⅰ": 1, "1": 1,
+        }
+        for idx, (label, rect) in enumerate(raw_tabs, start=1):
+            suffix = label.split("难度", 1)[-1].upper()
+            parsed = roman_map.get(suffix)
+            diff_num = parsed if (parsed is not None and parsed >= idx and parsed not in result) else idx
+            result[diff_num] = rect
+        return result
+
+    @classmethod
+    def scan_current_hotel_options(cls, ctx: SPContext) -> tuple[list[str], list[int]]:
+        """Read currently visible Hilbert Hotel categories ('...层级') and difficulties ('难度I..V') from the game."""
+        if ctx.dry_run:
+            return list(cls.TIER_POINTS.keys()), [1, 2, 3]
+        safe = mask_uid_region(ctx.controller.capture())
+        hits = ctx.vision.ocr_text(safe)
+        tiers = [name for name, _ in cls.parse_lobby_tiers(hits)]
+        diffs = sorted(cls.parse_difficulty_tabs(hits).keys())
+        if tiers:
+            existing = list(getattr(ctx.profile.hilbert_hotel, "discovered_tiers", []) or [])
+            for t in tiers:
+                if t not in existing:
+                    existing.append(t)
+            ctx.profile.hilbert_hotel.discovered_tiers = existing
+        return tiers, diffs
+
     def _detect_active_hotel_state(self, safe_img: np.ndarray) -> tuple[str, int, int]:
         """Detect whether the game is already mid-run in Hilbert Hotel for seamless resume.
 
@@ -238,7 +312,19 @@ class HilbertHotelTask(Operation):
         prog_match = re.search(r"(\d+)\s*/\s*(\d+)", top_joined)
         if prog_match and any(
             k in top_joined
-            for k in ("进度", "摩登时代", "层级", "与目标交互", "选择一扇门", "随机事件", "击败", "首领", "补给")
+            for k in (
+                "进度",
+                "摩登时代",
+                "窃语与秘辛",
+                "辉煌岁月",
+                "层级",
+                "与目标交互",
+                "选择一扇门",
+                "随机事件",
+                "击败",
+                "首领",
+                "补给",
+            )
         ):
             cur_r = max(1, int(prog_match.group(1)))
             tot_r = max(cur_r, int(prog_match.group(2)))
@@ -412,16 +498,64 @@ class HilbertHotelTask(Operation):
                     self.ctx.sleep(1.0)
 
     def _prepare_and_checkin(self) -> bool:
-        """From lobby -> pick tier & difficulty -> optional rewards & full 4/4 squad -> 登记入住."""
+        """From lobby -> pick configured tier & difficulty -> optional rewards & full 4/4 squad -> 登记入住."""
+        cfg = self.ctx.profile.hilbert_hotel
+        tier_name = getattr(cfg, "tier", "摩登时代层级") or "摩登时代层级"
+        diff = max(1, min(5, int(getattr(cfg, "difficulty", 1))))
+
         if self.ctx.dry_run:
             self.ctx.click_area("hilbert_hotel", "开始或继续探索按钮", wait_sec=0.4)
             return True
 
-        self.ctx.click_area("hilbert_hotel", "摩登时代层级入口", wait_sec=2.0)
+        # 1. Select the user-configured hotel category (层级) on the lobby screen with closed-loop verification
+        for tier_attempt in range(3):
+            if self.ctx.should_stop():
+                return False
+            lobby_safe = mask_uid_region(self.ctx.controller.capture())
+            lobby_hits = self.ctx.vision.ocr_text(lobby_safe)
+            # Already inside tier prep screen?
+            if self.parse_difficulty_tabs(lobby_hits) or self.ctx.vision.find_text(
+                lobby_safe, Rect(1380, 770, 1870, 860), "配置阵容", lcs_threshold=0.6
+            ).found:
+                break
 
-        diff = getattr(self.ctx.profile.hilbert_hotel, "difficulty", 1)
-        diff_pt = self.DIFFICULTY_POINTS.get(diff, self.DIFFICULTY_POINTS[1])
-        self.ctx.log(f"[旅馆] 选择摩登时代层级 · 难度 {diff}")
+            tiers = self.parse_lobby_tiers(lobby_hits)
+            if tiers:
+                existing = list(getattr(cfg, "discovered_tiers", []) or [])
+                for t_name, _ in tiers:
+                    if t_name not in existing:
+                        existing.append(t_name)
+                cfg.discovered_tiers = existing
+
+            target_pt: Point | None = None
+            for t_name, t_rect in tiers:
+                if tier_name in t_name or t_name in tier_name:
+                    target_pt = t_rect.center
+                    break
+            if target_pt is None:
+                target_pt = self.TIER_POINTS.get(tier_name) or self.TIER_POINTS["摩登时代层级"]
+            self.ctx.log(
+                f"[旅馆] 选择旅馆类别「{tier_name}」({target_pt.x}, {target_pt.y}) (尝试 {tier_attempt + 1}/3)"
+            )
+            self.ctx.controller.click(target_pt)
+            self.ctx.sleep(1.8)
+
+        # 2. Select the user-configured difficulty dynamically via OCR tabs (fallback to DIFFICULTY_POINTS)
+        prep_safe = mask_uid_region(self.ctx.controller.capture())
+        prep_hits = self.ctx.vision.ocr_text(prep_safe)
+        diff_tabs = self.parse_difficulty_tabs(prep_hits)
+        chosen_diff = diff
+        if diff_tabs:
+            if diff not in diff_tabs:
+                chosen_diff = max(diff_tabs.keys())
+                self.ctx.log(
+                    f"[旅馆] 类别「{tier_name}」当前可见最高难度为 {chosen_diff}（配置为 {diff}），自动使用难度 {chosen_diff}"
+                )
+            diff_pt = diff_tabs[chosen_diff].center
+        else:
+            diff_pt = self.DIFFICULTY_POINTS.get(diff, self.DIFFICULTY_POINTS[1])
+
+        self.ctx.log(f"[旅馆] 选择「{tier_name}」· 难度 {chosen_diff} ({diff_pt.x}, {diff_pt.y})")
         self.ctx.controller.click(diff_pt)
         self.ctx.sleep(0.9)
 
@@ -1556,8 +1690,8 @@ class HilbertHotelTask(Operation):
         rooms_per_run = 3 if cfg.strategy == "floor1_speedrun" else 24
 
         self.ctx.log(
-            f"[旅馆] 策略={cfg.strategy}，难度={getattr(cfg, 'difficulty', 1)}，"
-            f"最多 {cfg.max_runs} 轮（单主控持续连招 + 2/3/4 满能量协战技）"
+            f"[旅馆] 类别={getattr(cfg, 'tier', '摩登时代层级')}，难度={getattr(cfg, 'difficulty', 1)}，"
+            f"策略={cfg.strategy}，最多 {cfg.max_runs} 轮（单主控持续连招 + 2/3/4 满能量协战技）"
         )
 
         if self._resume_mode == "outside":

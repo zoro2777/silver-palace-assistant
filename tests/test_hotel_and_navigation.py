@@ -653,3 +653,74 @@ def test_hilbert_hotel_mid_run_resume_from_room3(monkeypatch) -> None:
     assert checkin_called == []
     assert cleared_rooms == [3, 4, 5]
     assert task.ALIGN_TARGET_X == 985
+
+
+def test_hilbert_hotel_tier_and_difficulty_parsing_and_selection(monkeypatch) -> None:
+    """Verify OCR parsing of all hotel tiers (类别/层级) & difficulties (难度I..V) + selection in _prepare_and_checkin."""
+    import numpy as np
+
+    from sp_assistant.core.resolution import Point, Rect
+    from sp_assistant.tasks.hilbert_hotel import HilbertHotelTask
+
+    lobby_hits = [
+        ("希尔伯特旅馆", 1.0, Rect(111, 53, 259, 82)),
+        ("摩登时代层级", 1.0, Rect(1657, 791, 1839, 824)),
+        ("窃语与秘辛层级", 1.0, Rect(1430, 890, 1642, 925)),
+        ("辉煌岁月层级", 1.0, Rect(1142, 967, 1324, 1001)),
+    ]
+    parsed_tiers = HilbertHotelTask.parse_lobby_tiers(lobby_hits)
+    assert [t for t, _ in parsed_tiers] == ["摩登时代层级", "窃语与秘辛层级", "辉煌岁月层级"]
+
+    prep_hits = [
+        ("难度I", 1.0, Rect(129, 968, 199, 999)),
+        ("难度ⅡI", 0.96, Rect(414, 969, 490, 997)),  # Real OCR glitch for 难度II!
+        ("难度III", 1.0, Rect(697, 969, 782, 997)),
+    ]
+    parsed_diffs = HilbertHotelTask.parse_difficulty_tabs(prep_hits)
+    assert sorted(parsed_diffs.keys()) == [1, 2, 3]
+    assert parsed_diffs[2].center == Point(452, 983)
+
+    # End-to-end _prepare_and_checkin selects user-chosen tier ('窃语与秘辛层级') + difficulty (2)
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=False)
+    ctx.profile.hilbert_hotel.tier = "窃语与秘辛层级"
+    ctx.profile.hilbert_hotel.difficulty = 2
+    task = HilbertHotelTask(ctx)
+
+    state = {"phase": "lobby"}  # lobby -> prep -> in_room
+    clicked_pts: list[tuple[int, int]] = []
+    blank = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    monkeypatch.setattr(ctx.controller, "capture", lambda: blank)
+    monkeypatch.setattr(ctx, "sleep", lambda _s: None)
+    monkeypatch.setattr(task, "_pick_full_owned_squad", lambda: None)
+
+    def _fake_click(pt: Point, button: str = "left", hold_sec: float = 0.05) -> None:
+        clicked_pts.append((pt.x, pt.y))
+        if 1420 <= pt.x <= 1650 and 880 <= pt.y <= 935:
+            state["phase"] = "prep"
+        elif pt.x >= 1500 and pt.y >= 940 and state["phase"] == "prep":
+            state["phase"] = "in_room"
+
+    monkeypatch.setattr(ctx.controller, "click", _fake_click)
+    monkeypatch.setattr(
+        ctx.vision,
+        "ocr_text",
+        lambda _f: lobby_hits if state["phase"] == "lobby" else prep_hits,
+    )
+
+    def _fake_ocr_rect(_f, rect: Rect):
+        if state["phase"] == "prep" and rect.x1 >= 1400 and rect.y1 >= 900:
+            return [("登记入住", 1.0, Rect(1596, 976, 1686, 1004))]
+        if state["phase"] == "in_room" and rect.x2 <= 400:
+            return [("进度 1/12", 1.0, Rect(50, 150, 120, 185))]
+        return []
+
+    monkeypatch.setattr(ctx.vision, "ocr_rect", _fake_ocr_rect)
+    monkeypatch.setattr(
+        ctx.vision,
+        "find_text",
+        lambda *a, **kw: type("H", (), {"found": False, "center": None, "text": ""})(),
+    )
+
+    assert task._prepare_and_checkin() is True
+    assert (1536, 907) in clicked_pts  # 窃语与秘辛层级
+    assert (452, 983) in clicked_pts   # 难度 II (2)

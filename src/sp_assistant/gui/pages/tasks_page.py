@@ -11,6 +11,7 @@ from qfluentwidgets import (
     InfoBar,
     LineEdit,
     PrimaryPushButton,
+    PushButton,
     ScrollArea,
     SpinBox,
     SubtitleLabel,
@@ -19,6 +20,7 @@ from qfluentwidgets import (
 
 from sp_assistant.combat.loader import CombatAssetRepository
 from sp_assistant.core.context import SPContext
+from sp_assistant.tasks.hilbert_hotel import HilbertHotelTask
 
 
 class TasksPage(ScrollArea):
@@ -56,7 +58,49 @@ class TasksPage(ScrollArea):
         hotel_card = CardWidget()
         hl = QVBoxLayout(hotel_card)
         hl.setContentsMargins(16, 14, 16, 14)
+        hl.setSpacing(8)
         hl.addWidget(SubtitleLabel("2. 周常·希尔伯特旅馆"))
+
+        row_ht = QHBoxLayout()
+        row_ht.addWidget(BodyLabel("旅馆类别（层级）："))
+        self.hotel_tier = ComboBox()
+        tier_items = list(
+            getattr(
+                ctx.profile.hilbert_hotel,
+                "discovered_tiers",
+                ["摩登时代层级", "窃语与秘辛层级", "辉煌岁月层级"],
+            )
+            or ["摩登时代层级", "窃语与秘辛层级", "辉煌岁月层级"]
+        )
+        cur_tier = getattr(ctx.profile.hilbert_hotel, "tier", "摩登时代层级")
+        if cur_tier and cur_tier not in tier_items:
+            tier_items.insert(0, cur_tier)
+        self.hotel_tier.addItems(tier_items)
+        self.hotel_tier.setCurrentText(cur_tier)
+        row_ht.addWidget(self.hotel_tier)
+
+        row_ht.addWidget(BodyLabel("难度："))
+        self.hotel_difficulty = ComboBox()
+        for d_num, d_label in (
+            (1, "难度 I (1)"),
+            (2, "难度 II (2)"),
+            (3, "难度 III (3)"),
+            (4, "难度 IV (4)"),
+            (5, "难度 V (5)"),
+        ):
+            self.hotel_difficulty.addItem(d_label, userData=d_num)
+        cur_diff = max(1, min(5, int(getattr(ctx.profile.hilbert_hotel, "difficulty", 1))))
+        idx_d = self.hotel_difficulty.findData(cur_diff)
+        if idx_d >= 0:
+            self.hotel_difficulty.setCurrentIndex(idx_d)
+        row_ht.addWidget(self.hotel_difficulty)
+
+        self.btn_scan_hotel = PushButton("识别当前旅馆类别/难度")
+        self.btn_scan_hotel.clicked.connect(self._scan_hotel_options)
+        row_ht.addWidget(self.btn_scan_hotel)
+        row_ht.addStretch(1)
+        hl.addLayout(row_ht)
+
         row_h = QHBoxLayout()
         row_h.addWidget(BodyLabel("通关策略："))
         self.hotel_strategy = ComboBox()
@@ -261,10 +305,54 @@ class TasksPage(ScrollArea):
 
         self.setWidget(container)
 
+    def _scan_hotel_options(self) -> None:
+        try:
+            tiers, diffs = HilbertHotelTask.scan_current_hotel_options(self.ctx)
+        except Exception as exc:
+            InfoBar.warning("识别失败", f"未能截取游戏画面：{exc}", parent=self)
+            return
+
+        if not tiers and not diffs:
+            InfoBar.warning(
+                "未识别到选项",
+                "请先将游戏停留在希尔伯特旅馆大厅（显示各层级）或层级准备页（显示难度 I/II/III）后再点击识别",
+                parent=self,
+            )
+            return
+
+        cur_sel = self.hotel_tier.currentText()
+        if tiers:
+            for t in tiers:
+                if self.hotel_tier.findText(t) < 0:
+                    self.hotel_tier.addItem(t)
+            if cur_sel in tiers:
+                self.hotel_tier.setCurrentText(cur_sel)
+            self.ctx.save_profile()
+
+        if diffs:
+            cur_d = self.hotel_difficulty.currentData()
+            roman = {1: "I", 2: "II", 3: "III", 4: "IV", 5: "V"}
+            self.hotel_difficulty.clear()
+            for d in diffs:
+                self.hotel_difficulty.addItem(f"难度 {roman.get(d, str(d))} ({d})", userData=d)
+            idx = self.hotel_difficulty.findData(cur_d)
+            self.hotel_difficulty.setCurrentIndex(idx if idx >= 0 else 0)
+
+        msg_parts: list[str] = []
+        if tiers:
+            msg_parts.append(f"类别：{', '.join(tiers)}")
+        if diffs:
+            msg_parts.append(f"难度：{', '.join(str(d) for d in diffs)}")
+        InfoBar.success("已识别旅馆选项", "；".join(msg_parts), parent=self)
+
     def _save(self) -> None:
         p = self.ctx.profile
         p.property_income.claim_income = self.cb_prop_claim.isChecked()
         p.property_income.reassign_assistants = self.cb_prop_reassign.isChecked()
+        p.hilbert_hotel.tier = self.hotel_tier.currentText().strip() or "摩登时代层级"
+        diff_val = self.hotel_difficulty.currentData()
+        if isinstance(diff_val, int) and 1 <= diff_val <= 5:
+            p.hilbert_hotel.difficulty = diff_val
         p.hilbert_hotel.strategy = self.hotel_strategy.currentText()  # type: ignore[assignment]
         p.hilbert_hotel.max_runs = self.hotel_runs.value()
         p.daily_claims.claim_agenda_activity = self.cb_agenda.isChecked()

@@ -41,6 +41,16 @@ area_list:
     pc_rect: [1645, 780, 1860, 835]
     text: 摩登时代层级
     calibrated: true
+  - area_name: 窃语与秘辛层级入口
+    id_mark: false
+    pc_rect: [1420, 882, 1652, 934]
+    text: 窃语与秘辛层级
+    calibrated: true
+  - area_name: 辉煌岁月层级入口
+    id_mark: false
+    pc_rect: [1132, 958, 1336, 1010]
+    text: 辉煌岁月层级
+    calibrated: true
   - area_name: 推荐搭档按钮
     id_mark: false
     pc_rect: [1725, 790, 1845, 835]
