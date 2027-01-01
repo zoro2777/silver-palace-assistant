@@ -794,3 +794,64 @@ def test_hilbert_hotel_visual_f_ribbon_and_blacklist_trigger(monkeypatch) -> Non
     portal[360:720, 740:900] = (235, 235, 235)  # Bright white glowing doorway centered around x=820
     glow_x = HilbertHotelTask.detect_portal_glow_x(portal, around_x=850)
     assert glow_x is not None and 810 <= glow_x <= 830
+
+    # 6. Warm tan stone floor (uniform gold interior) MUST NOT false-trigger visual [F] ribbon
+    tan_floor = np.full((1080, 1920, 3), (75, 115, 145), dtype=np.uint8)
+    assert HilbertHotelTask.detect_interact_ribbon_visual(tan_floor) is False
+
+
+def test_hilbert_hotel_instant_combat_detection_and_no_false_grapple_on_distant_door(monkeypatch) -> None:
+    """Auto-spawned enemies trigger combat immediately without [F], and distant open-hall doors never falsely grapple."""
+    import numpy as np
+
+    from sp_assistant.core.resolution import Rect
+
+    ctx = SPContext(project_root=PROJECT_ROOT, instance_id="99", dry_run=True)
+    ctx.dry_run = False
+    task = HilbertHotelTask(ctx)
+
+    # 1. Objective text classification
+    assert HilbertHotelTask._is_active_combat_objective("Esc 击败所有敌人：0/12") is True
+    assert HilbertHotelTask._is_active_combat_objective("消灭剩余波次敌人") is True
+    assert HilbertHotelTask._is_active_combat_objective("选择一扇门进入下一房间") is False
+    assert HilbertHotelTask._is_active_combat_objective("与目标交互开启战斗") is False
+
+    # 2. Visual enemy HP bar detector (<1ms): catches crisp crimson bar, rejects blank & organic blob
+    blank = np.full((1080, 1920, 3), 25, dtype=np.uint8)
+    assert HilbertHotelTask.detect_active_combat_visual(blank) is False
+
+    blob_only = blank.copy()
+    blob_only[350:420, 620:690] = (25, 25, 210)  # 70x70 square red hair/cloth blob (aspect 1.0)
+    assert HilbertHotelTask.detect_active_combat_visual(blob_only) is False
+
+    enemy_bar = blank.copy()
+    enemy_bar[300:308, 860:950] = (20, 20, 220)  # 90x8 crimson enemy HP bar (aspect 11.25)
+    assert HilbertHotelTask.detect_active_combat_visual(enemy_bar) is True
+
+    # 3. Adjacent portals in wide hall: detect_portal_glow_x isolates the target portal without jumping to neighbor
+    two_doors = blank.copy()
+    two_doors[315:430, 500:620] = (235, 235, 235)  # Left door (战斗) centered at 560
+    two_doors[315:430, 950:1080] = (235, 235, 235)  # Right door (随机事件) centered at 1015
+    assert 995 <= (HilbertHotelTask.detect_portal_glow_x(two_doors, around_x=1015) or 0) <= 1035
+    assert 540 <= (HilbertHotelTask.detect_portal_glow_x(two_doors, around_x=560) or 0) <= 580
+
+    # 4. _clear_single_room immediately launches combat on auto-spawned enemy room (zero W steps, zero F presses)
+    combat_calls: list[float] = []
+    monkeypatch.setattr(ctx.controller, "capture", lambda: enemy_bar)
+    monkeypatch.setattr(ctx.controller, "capture_fast", lambda: enemy_bar)
+    monkeypatch.setattr(task, "_handle_card_selection_screens", lambda _prefs: 0)
+    monkeypatch.setattr(task, "_is_hotel_settled", lambda _img: False)
+    monkeypatch.setattr(ctx.vision, "ocr_rect", lambda _img, _rect: [("击败所有敌人：0/12", 0.96, Rect(55, 280, 250, 310))])
+
+    def _fake_combat(max_seconds: float = 110.0) -> str:
+        combat_calls.append(max_seconds)
+        return "victory"
+
+    monkeypatch.setattr(task, "_run_hotel_lead_combat", _fake_combat)
+    ctx.controller.actions.clear()
+    outcome, shop_done = task._clear_single_room([])
+    assert outcome == "cleared"
+    assert shop_done is False
+    assert len(combat_calls) == 1
+    assert not any(a.kind == "key_press" and a.key in ("w", "f") for a in ctx.controller.actions)
+

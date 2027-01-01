@@ -125,6 +125,68 @@ class HilbertHotelTask(Operation):
     INTERACT_PROMPT_ROI = Rect(890, 485, 1400, 655)
     # Default blacklist for "press F on any interact prompt" — only skip grapple & optional buff
     DEFAULT_PROMPT_EXCLUDE: tuple[str, ...] = ("钩索", "抓取", "牵引", "飞跃", "激励")
+    # Active combat objective keywords (room already has live enemies — NO [F] pillar needed)
+    COMBAT_OBJECTIVE_KEYWORDS: tuple[str, ...] = (
+        "击败",
+        "消灭",
+        "敌人",
+        "首领",
+        "波次",
+        "剩余",
+        "清除",
+        "讨伐",
+        "击杀",
+        "怪物",
+        "存活",
+        "坚持",
+        "守护",
+        "防守",
+        "限时",
+        "无伤",
+        "迎击",
+        "战斗中",
+    )
+
+    @classmethod
+    def _is_active_combat_objective(cls, top_text: str) -> bool:
+        """Return True if top-left HUD indicates enemies are ALREADY spawned/fighting (not waiting for [F])."""
+        if not top_text:
+            return False
+        if any(k in top_text for k in ("选择一扇门", "与目标交互", "开启战斗", "随机事件")):
+            return False
+        return any(k in top_text for k in cls.COMBAT_OBJECTIVE_KEYWORDS)
+
+    @staticmethod
+    def detect_active_combat_visual(safe_img: np.ndarray) -> bool:
+        """Fast (<1ms) visual detector for spawned enemy HP bars or Boss HP bar (zero OCR).
+
+        Matches sharp horizontal crimson/red HP bars (aspect >= 4.2, fill >= 0.58) in the 3D viewport
+        and top-center boss HUD while rejecting organic red shapes (hair, roses, curtains).
+        """
+        if safe_img is None or safe_img.size == 0:
+            return False
+        fh, fw = safe_img.shape[:2]
+        y1, y2 = int(fh * 0.05), int(fh * 0.74)
+        x1, x2 = int(fw * 0.14), int(fw * 0.88)
+        if x2 <= x1 or y2 <= y1:
+            return False
+        roi = safe_img[y1:y2, x1:x2]
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        red = (
+            ((hsv[:, :, 0] <= 8) | (hsv[:, :, 0] >= 172))
+            & (hsv[:, :, 1] >= 145)
+            & (hsv[:, :, 2] >= 140)
+        ).astype(np.uint8)
+        if int(red.sum()) < 90:
+            return False
+        num_labels, _, stats, _ = cv2.connectedComponentsWithStats(red, connectivity=8)
+        for i in range(1, num_labels):
+            w = int(stats[i, cv2.CC_STAT_WIDTH])
+            h = int(stats[i, cv2.CC_STAT_HEIGHT])
+            area = int(stats[i, cv2.CC_STAT_AREA])
+            if 34 <= w <= 900 and 3 <= h <= 18 and (w / max(1, h)) >= 4.2 and (area / max(1, w * h)) >= 0.58:
+                return True
+        return False
 
     def __init__(self, ctx: SPContext) -> None:
         super().__init__(ctx, op_name=self.TASK_NAME, max_steps=260)
@@ -759,7 +821,7 @@ class HilbertHotelTask(Operation):
                     top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 345)))
                     if any(k in top for k in ("催化剂", "礼宾卡", "纪念品", "选择一扇门", "通关", "结算")):
                         return "victory"
-                    if any(k in top for k in ("击败", "敌人", "首领", "波次", "消灭", "剩余")):
+                    if self._is_active_combat_objective(top) or self.detect_active_combat_visual(safe):
                         misses = 0
                     else:
                         # Only invoke full settlement check when combat objective vanished
@@ -1051,14 +1113,23 @@ class HilbertHotelTask(Operation):
         gold_rows = np.where(row_gold >= 0.22)[0]
         if gold_rows.size < 2:
             return False
-        # Verify a top/bottom gold border pair separated by 50..62px with dark translucent ribbon interior
+        # Verify a razor-thin top/bottom gold border pair separated by 50..62px around a DARK, NON-GOLD interior
+        # (rejects warm-toned stone floors / wooden walls where the entire interior is also tan/gold!)
+        sat_ch = hsv[:, :, 1]
         val_ch = hsv[:, :, 2]
         for r_top in gold_rows:
             partners = gold_rows[(gold_rows >= r_top + 50) & (gold_rows <= r_top + 62)]
             if partners.size > 0:
                 r_bot = int(partners[0])
-                interior = val_ch[int(r_top) + 6 : r_bot - 6, :]
-                if interior.size > 0 and float(interior.mean()) < 145.0:
+                interior_gold = gold_mask[int(r_top) + 6 : r_bot - 6, :]
+                interior_sat = sat_ch[int(r_top) + 6 : r_bot - 6, :]
+                interior_val = val_ch[int(r_top) + 6 : r_bot - 6, :]
+                if (
+                    interior_val.size > 0
+                    and float(interior_gold.mean()) < 0.06
+                    and float(interior_sat.mean()) < 65.0
+                    and float(interior_val.mean()) < 120.0
+                ):
                     return True
         return False
 
@@ -1088,7 +1159,8 @@ class HilbertHotelTask(Operation):
             t.strip().upper() == "F" and 910 <= r.center.x <= 985 and 495 <= r.center.y <= 640
             for t, _, r in hits
         )
-        if visual_hit or has_f_keycap:
+        # Visual ribbon MUST be corroborated by either the [F] keycap or readable prompt text (never empty floor!)
+        if has_f_keycap or (visual_hit and bool(joined.strip())):
             return True, (joined or "F")
 
         # Fallback: OCR saw explicit interact keyword inside the prompt ribbon even if gold border dimmed
@@ -1496,29 +1568,46 @@ class HilbertHotelTask(Operation):
         return float(cv2.absdiff(frame_a[y1:y2, x1:x2], frame_b[y1:y2, x1:x2]).mean())
 
     @staticmethod
-    def detect_portal_glow_x(safe_img: np.ndarray, around_x: int = 985) -> int | None:
-        """Locate the horizontal center of an open portal's bright-white doorway glow below the overhead label.
+    def detect_portal_glow_x(
+        safe_img: np.ndarray,
+        around_x: int = 800,
+        half_width: int = 240,
+    ) -> int | None:
+        """Locate the horizontal center of the open portal's bright-white doorway glow closest to around_x.
 
-        Helps steer around dark inward-swinging wooden door leaves straight into the open glowing doorway.
+        Uses contiguous horizontal run splitting so adjacent portals in wide halls never interfere,
+        and works both across huge rooms (distant small glow) and right at the threshold (wide glow).
         """
         if safe_img is None or safe_img.size == 0:
             return None
         fh, fw = safe_img.shape[:2]
-        x1 = max(200, min(fw - 1, int(around_x) - 360))
-        x2 = max(x1 + 1, min(fw - 200, int(around_x) + 360))
-        y1, y2 = max(0, min(fh, 310)), max(0, min(fh, 760))
+        x1 = max(140, min(fw - 1, int(around_x) - half_width))
+        x2 = max(x1 + 1, min(fw - 140, int(around_x) + half_width))
+        y1, y2 = max(0, min(fh, 290)), max(0, min(fh, 760))
         crop = safe_img[y1:y2, x1:x2]
         if crop.size == 0:
             return None
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-        glow = (hsv[:, :, 2] >= 205) & (hsv[:, :, 1] <= 50)
-        if int(glow.sum()) < 700:
-            return None
+        glow = (hsv[:, :, 2] >= 200) & (hsv[:, :, 1] <= 55)
         col_counts = glow.sum(axis=0)
-        active_cols = np.where(col_counts >= 18)[0]
-        if active_cols.size < 20 or active_cols.size > 480:
+        active_cols = np.where(col_counts >= 14)[0]
+        if active_cols.size < 18:
             return None
-        return int(x1 + float(np.median(active_cols)))
+        runs: list[tuple[int, int]] = []
+        run_start = int(active_cols[0])
+        run_prev = int(active_cols[0])
+        for c_raw in active_cols[1:]:
+            c = int(c_raw)
+            if c - run_prev > 15:
+                runs.append((run_start, run_prev))
+                run_start = c
+            run_prev = c
+        runs.append((run_start, run_prev))
+        valid = [(a, b) for a, b in runs if 18 <= (b - a + 1) <= 1500]
+        if not valid:
+            return None
+        best = min(valid, key=lambda r: abs((x1 + (r[0] + r[1]) / 2.0) - around_x))
+        return int(x1 + (best[0] + best[1]) / 2.0)
 
     def _escape_door_trap(
         self,
@@ -1638,18 +1727,32 @@ class HilbertHotelTask(Operation):
 
         self.ctx.log(f"[旅馆] 已通过镜头+左右平移对齐「{centered[0]}」正中 (P{target_prio}, x={centered[1].center.x})，开始直走")
 
-        # Phase 3: Walk strictly straight (W), portal-glow steer, visual collision V-trap escape, grapple if stuck
-        stalled_steps = 0
+        # Phase 3: Walk directly straight into the target portal (no false grapple spins on distant doors!)
         blocked_steps = 0
         lost_steps = 0
-        last_label_y: int | None = None
+        escape_attempts = 0
+        last_label_y: int | None = centered[1].center.y
+        last_aim_x: int = centered[1].center.x
+        anchor_y: int | None = centered[1].center.y
+        steps_since_anchor = 0
+        last_motion_diff: float = 999.0
         strafe_dir = "d"
         used_grapple = False
         used_stuck_grapple = False
-        for _ in range(22):
+        for _ in range(38):
             if self.ctx.should_stop():
                 return False
             safe = mask_uid_region(self.ctx.controller.capture())
+            # Room-transition fade guard: don't misinterpret white/black loading screen as stuck
+            frame_mean = float(safe.mean()) if safe.size > 0 else 128.0
+            if frame_mean < 16.0 or frame_mean > 238.0:
+                self.ctx.sleep(0.8)
+                new_prog = self._read_room_progress()
+                if new_prog and before_prog and new_prog != before_prog:
+                    self.ctx.log(f"[旅馆] 过场结束，已进入下一房间：{before_prog} → {new_prog}")
+                    return True
+                continue
+
             all_hits = self.ctx.vision.ocr_rect(safe, Rect(20, 10, 1915, 680))
 
             # Extract top-left progress/objective, grapple prompt, interact prompt, and strict-priority door in 1 pass
@@ -1661,7 +1764,7 @@ class HilbertHotelTask(Operation):
             for txt, _c, rect in all_hits:
                 if rect.x1 < 380 and rect.y2 < 350:
                     top_parts.append(txt)
-                    if rect.x1 < 170 and 125 <= rect.y1 <= 205:
+                    if rect.x1 < 185 and 115 <= rect.y1 <= 205:
                         m = re.search(r"\d+\s*/\s*\d+", txt)
                         if m:
                             cur_prog = m.group(0).replace(" ", "")
@@ -1674,7 +1777,7 @@ class HilbertHotelTask(Operation):
                     door_candidates.append((txt, rect))
 
             cur_hit = (
-                min(door_candidates, key=lambda item: abs(item[1].center.x - self.ALIGN_TARGET_X))
+                min(door_candidates, key=lambda item: abs(item[1].center.x - last_aim_x))
                 if door_candidates
                 else None
             )
@@ -1684,7 +1787,12 @@ class HilbertHotelTask(Operation):
                 return True
 
             top_txt = " ".join(top_parts)
-            if any(k in top_txt for k in ("开启战斗", "与目标交互", "催化剂", "礼宾卡", "纪念品", "击败所有")):
+            if (
+                any(k in top_txt for k in ("开启战斗", "与目标交互", "催化剂", "礼宾卡", "纪念品"))
+                or self._is_active_combat_objective(top_txt)
+                or self.detect_active_combat_visual(safe)
+            ):
+                self.ctx.log("[旅馆] 穿门后检测到新房间目标/敌人，立即切换至房间处理")
                 return True
 
             # Only trigger [F] 钩索 if grapple is aligned toward the visible door (never grapple away into a pillar!)
@@ -1712,90 +1820,120 @@ class HilbertHotelTask(Operation):
             if cur_hit is not None:
                 lost_steps = 0
                 aim_x = cur_hit[1].center.x
-                # When close to the door, refine aim toward the bright white open portal glow (avoid dark door leaf!)
-                if cur_hit[1].center.y <= 255:
-                    glow_x = self.detect_portal_glow_x(safe, cur_hit[1].center.x)
-                    if glow_x is not None and abs(glow_x - cur_hit[1].center.x) <= 260:
-                        aim_x = glow_x
+                # Refine aim toward the bright white open portal glow (works both at mid/close range and avoids dark door leaf)
+                glow_x = self.detect_portal_glow_x(safe, cur_hit[1].center.x, half_width=240)
+                if glow_x is not None and abs(glow_x - cur_hit[1].center.x) <= 220:
+                    aim_x = glow_x
+                last_aim_x = aim_x
                 target_x = self.target_align_x_for_y(cur_hit[1].center.y, is_door=True)
                 err_x = aim_x - target_x
-                if abs(err_x) > 70:
-                    if aim_x != cur_hit[1].center.x:
+                if abs(err_x) > 75:
+                    if glow_x is not None:
                         strafe_k = "d" if err_x > 0 else "a"
                         self.ctx.controller.key_press(strafe_k, hold_sec=max(0.16, min(0.36, abs(err_x) / 480.0)))
-                        self.ctx.sleep(0.12)
+                        self.ctx.sleep(0.10)
                     else:
                         self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=3)
-                if last_label_y is not None and abs(cur_hit[1].center.y - last_label_y) <= 10:
-                    stalled_steps += 1
+
+                # Long-window stall check: distant doors naturally shift only 2..8px per step across huge halls!
+                # Only treat as stalled if BOTH viewport motion is low AND cumulative y barely changed over 6 steps.
+                if anchor_y is None or abs(cur_hit[1].center.y - anchor_y) > 12:
+                    anchor_y = cur_hit[1].center.y
+                    steps_since_anchor = 0
                 else:
-                    stalled_steps = 0
+                    steps_since_anchor += 1
                 last_label_y = cur_hit[1].center.y
 
-                if stalled_steps >= 3:
-                    stalled_steps = 0
+                if steps_since_anchor >= 6 and last_motion_diff < 8.5:
+                    steps_since_anchor = 0
                     blocked_steps = 0
+                    escape_attempts += 1
                     if (
-                        not inside_shop_done
+                        escape_attempts >= 2
+                        and not inside_shop_done
                         and not used_stuck_grapple
-                        and self._recover_stuck_via_grapple(
-                            target_prio, inside_shop_done=inside_shop_done
-                        )
+                        and self._recover_stuck_via_grapple(target_prio, inside_shop_done=inside_shop_done)
                     ):
                         used_stuck_grapple = True
                         continue
                     escaped = self._escape_door_trap(
-                        target_prio, strafe_dir, inside_shop_done=inside_shop_done, reason="靠近门时位移停滞"
+                        target_prio, strafe_dir, inside_shop_done=inside_shop_done, reason="持续多步位移停滞"
                     )
                     strafe_dir = "a" if strafe_dir == "d" else "d"
                     if not escaped:
                         return False
                     continue
             else:
-                lost_steps += 1
-                max_lost = 4 if (last_label_y is not None and last_label_y <= 220) else 3
-                if lost_steps >= max_lost:
-                    if (
-                        not inside_shop_done
-                        and not used_stuck_grapple
-                        and self._recover_stuck_via_grapple(
-                            target_prio, inside_shop_done=inside_shop_done
-                        )
-                    ):
-                        used_stuck_grapple = True
-                        lost_steps = 0
-                        continue
-                    escaped = self._escape_door_trap(
-                        target_prio, strafe_dir, inside_shop_done=inside_shop_done, reason="目标门离开视野/被门板遮挡"
-                    )
-                    strafe_dir = "a" if strafe_dir == "d" else "d"
+                # White door label frequently blends into bright white portal fog: keep tracking portal glow directly!
+                glow_x = self.detect_portal_glow_x(safe, last_aim_x, half_width=260)
+                if glow_x is not None:
                     lost_steps = 0
-                    blocked_steps = 0
-                    if not escaped:
-                        return False
-                    continue
+                    last_aim_x = glow_x
+                    target_x = self.target_align_x_for_y(last_label_y, is_door=True)
+                    err_x = glow_x - target_x
+                    if abs(err_x) > 80:
+                        strafe_k = "d" if err_x > 0 else "a"
+                        self.ctx.controller.key_press(strafe_k, hold_sec=max(0.16, min(0.36, abs(err_x) / 480.0)))
+                        self.ctx.sleep(0.10)
+                else:
+                    lost_steps += 1
+                    max_lost = 4 if (last_label_y is not None and last_label_y <= 220) else 3
+                    if lost_steps >= max_lost:
+                        escape_attempts += 1
+                        if (
+                            escape_attempts >= 2
+                            and not inside_shop_done
+                            and not used_stuck_grapple
+                            and self._recover_stuck_via_grapple(target_prio, inside_shop_done=inside_shop_done)
+                        ):
+                            used_stuck_grapple = True
+                            lost_steps = 0
+                            continue
+                        escaped = self._escape_door_trap(
+                            target_prio, strafe_dir, inside_shop_done=inside_shop_done, reason="目标门离开视野/被门板遮挡"
+                        )
+                        strafe_dir = "a" if strafe_dir == "d" else "d"
+                        lost_steps = 0
+                        blocked_steps = 0
+                        if not escaped:
+                            return False
+                        continue
 
             door_exclude = ("钩索", "抓取", "牵引", "飞跃", "激励", "恢复", "回复", "生命", "购买", "商店", "补给")
-            door_hold = 0.34 if (last_label_y is not None and last_label_y <= 255) else 0.50
+            door_entry_kws = ("进入", "开启", "前往", "开门")
+            if last_label_y is None or last_label_y > 275:
+                door_hold = 0.85  # Long smooth stride across huge halls
+            elif last_label_y > 220:
+                door_hold = 0.55
+            else:
+                door_hold = 0.36  # Tight control right at the doorway threshold
             braked, braked_txt = self._walk_forward_with_f_brake(
-                door_hold, exclude_keywords=door_exclude, prompt_keywords=("进入", "开启", "前往", "开门")
+                door_hold, exclude_keywords=door_exclude, prompt_keywords=door_entry_kws
             )
-            if braked:
+            if braked and any(k in braked_txt for k in door_entry_kws):
                 self.ctx.log(f"[旅馆] ⚡ 穿门途中视觉急停命中 [F]「{braked_txt}」，按 F 进门")
                 self.ctx.controller.key_press("f", hold_sec=0.09)
-                self.ctx.sleep(1.6)
-                return True
-            self.ctx.sleep(0.08 if door_hold < 0.40 else 0.14)
+                self.ctx.sleep(1.8)
+                post_prog = self._read_room_progress()
+                if not before_prog or (post_prog and post_prog != before_prog):
+                    return True
+                continue
+            self.ctx.sleep(0.06 if door_hold < 0.60 else 0.08)
 
             # Fast 1-step visual collision detector: if W produced near-zero viewport change, escape V-trap immediately!
             after_w = mask_uid_region(self.ctx.controller.capture_fast())
+            after_mean = float(after_w.mean()) if after_w.size > 0 else 128.0
+            if after_mean < 16.0 or after_mean > 238.0:
+                continue  # Loading transition fade into next room
             motion_diff = self.compute_viewport_motion_diff(safe, after_w)
+            last_motion_diff = motion_diff
             if motion_diff < 4.5:
                 blocked_steps += 1
                 if motion_diff < 2.8 or blocked_steps >= 2:
                     self.ctx.log(f"[旅馆] 🧱 视觉碰撞检测触发（前进画面变化仅 {motion_diff:.2f}），立即执行 S 后退绕门脱困")
                     blocked_steps = 0
-                    stalled_steps = 0
+                    steps_since_anchor = 0
+                    escape_attempts += 1
                     escaped = self._escape_door_trap(
                         target_prio, strafe_dir, inside_shop_done=inside_shop_done, reason="顶到门板/门框"
                     )
@@ -1808,7 +1946,7 @@ class HilbertHotelTask(Operation):
 
     def _read_room_progress(self) -> str:
         safe = mask_uid_region(self.ctx.controller.capture())
-        hits = self.ctx.vision.ocr_rect(safe, Rect(40, 135, 160, 200))
+        hits = self.ctx.vision.ocr_rect(safe, Rect(35, 115, 185, 210))
         for txt, _, _ in hits:
             m = re.search(r"\d+\s*/\s*\d+", txt)
             if m:
@@ -1816,7 +1954,7 @@ class HilbertHotelTask(Operation):
         return ""
 
     def _clear_single_room(self, preferred_catalysts: list[str]) -> tuple[str, bool]:
-        """Handle one room: cards -> shop/event/combat -> post-room cards.
+        """Handle one room: cards -> instant combat / shop / event / combat pillar -> post-room cards.
 
         Returns (outcome, inside_shop_done) where outcome is 'cleared' | 'settled' | 'stopped'.
         """
@@ -1832,8 +1970,31 @@ class HilbertHotelTask(Operation):
         if self._is_hotel_settled(safe0):
             return "settled", False
 
-        # Detect if this room is a Supply Shop room (恢复生命值 / 补给商店 visible anywhere across full width)
         top0 = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe0, Rect(40, 35, 380, 345)))
+
+        # Fast-path 1: Room is already cleared (e.g. resumed in a cleared room with doors open)
+        if "选择一扇门" in top0:
+            self._rooms_cleared += 1
+            return "cleared", False
+
+        # Fast-path 2: Instant-spawn combat room (enemies already active on entry — NO [F] interaction needed!)
+        if self._is_active_combat_objective(top0) or self.detect_active_combat_visual(safe0):
+            self.ctx.log(
+                f"[旅馆] ⚡ 进房即检测到活跃敌人/战斗目标（{top0 or '视觉红条/血条'}），立即开启自动战斗！"
+            )
+            status = self._run_hotel_lead_combat(max_seconds=140.0)
+            if status == "settled":
+                self._rooms_cleared += 1
+                return "settled", False
+            if status == "stopped":
+                return "stopped", False
+            self.ctx.sleep(1.8)
+            self._handle_card_selection_screens(preferred_catalysts)
+            self._rooms_cleared += 1
+            safe_imm_end = mask_uid_region(self.ctx.controller.capture())
+            return ("settled" if self._is_hotel_settled(safe_imm_end) else "cleared"), False
+
+        # Detect if this room is a Supply Shop room (恢复生命值 / 补给商店 visible anywhere across full width)
         room_labels = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe0, DEFAULT_LABEL_ROI))
         if "恢复生命" in room_labels or "回复生命" in room_labels or "补给商店" in room_labels:
             self._handle_supply_shop_room(preferred_catalysts)
@@ -1886,10 +2047,10 @@ class HilbertHotelTask(Operation):
                 safe_boss_end = mask_uid_region(self.ctx.controller.capture())
                 return ("settled" if self._is_hotel_settled(safe_boss_end) else "cleared"), False
 
-        # Walk toward room center / interactable until 开启战斗 / 对话 / 交互 / 商店 / 选择一扇门
+        # Walk toward room center with 50Hz [F] brake + instant visual enemy detection
         need_combat = False
         inside_shop_done = False
-        for _ in range(7):
+        for _ in range(8):
             if self.ctx.should_stop():
                 return "stopped", inside_shop_done
             safe = mask_uid_region(self.ctx.controller.capture())
@@ -1898,6 +2059,17 @@ class HilbertHotelTask(Operation):
             if self._handle_card_selection_screens(preferred_catalysts) > 0:
                 continue
 
+            top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 345)))
+            if "选择一扇门" in top:
+                self._rooms_cleared += 1
+                return "cleared", inside_shop_done
+            if self._is_active_combat_objective(top) or self.detect_active_combat_visual(safe):
+                self.ctx.log(
+                    f"[旅馆] ⚡ 进房步行中快速识别到敌人/战斗目标（{top or '视觉红条/血条'}），立即开战！"
+                )
+                need_combat = True
+                break
+
             # Re-check if supply shop labels entered view after stepping in
             mid_labels = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(120, 60, 1800, 560)))
             if not inside_shop_done and ("恢复生命" in mid_labels or "回复生命" in mid_labels):
@@ -1905,19 +2077,11 @@ class HilbertHotelTask(Operation):
                 inside_shop_done = True
                 break
 
-            prompt = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(880, 430, 1360, 660)))
-            top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(40, 35, 380, 345)))
-
-            if "选择一扇门" in top:
-                self._rooms_cleared += 1
-                return "cleared", inside_shop_done
-            if any(k in top for k in ("击败", "敌人", "首领")):
-                need_combat = True
-                break
-            if any(k in prompt for k in ("开启战斗", "挑战")):
+            prompt = self._read_interact_prompt(safe)
+            if any(k in prompt for k in ("开启战斗", "挑战", "首领")):
                 self.ctx.log(f"[旅馆] 触发房间战斗「{prompt}」(F)")
                 self.ctx.controller.key_press("f", hold_sec=0.08)
-                self.ctx.sleep(2.0)
+                self.ctx.sleep(1.8)
                 need_combat = True
                 break
             if any(k in prompt for k in ("对话", "事件", "交互", "查看", "触碰", "交谈")):
@@ -1929,11 +2093,37 @@ class HilbertHotelTask(Operation):
             if self._try_grapple_if_prompted(safe):
                 continue
 
-            self.ctx.controller.key_press("w", hold_sec=0.45)
-            self.ctx.sleep(0.22)
+            braked, braked_txt = self._walk_forward_with_f_brake(
+                0.55,
+                exclude_keywords=self.DEFAULT_PROMPT_EXCLUDE,
+                prompt_keywords=("开启战斗", "挑战", "对话", "事件", "交互", "查看", "触碰", "交谈", "开启"),
+            )
+            if braked:
+                self.ctx.log(f"[旅馆] ⚡ 进房途中视觉急停命中 [F]「{braked_txt}」，立即按 F")
+                self.ctx.controller.key_press("f", hold_sec=0.09)
+                if any(k in braked_txt for k in ("战斗", "挑战", "首领")):
+                    self.ctx.sleep(1.8)
+                    need_combat = True
+                    break
+                self.ctx.sleep(1.3)
+                post_f = mask_uid_region(self.ctx.controller.capture())
+                post_top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(post_f, Rect(40, 35, 380, 345)))
+                if self._is_active_combat_objective(post_top) or self.detect_active_combat_visual(post_f):
+                    need_combat = True
+                    break
+                self._handle_random_event_dialogue(preferred_catalysts)
+                continue
+
+            # Fast <1ms visual ambush check immediately after walking forward (zero OCR latency!)
+            post_walk = mask_uid_region(self.ctx.controller.capture_fast())
+            if self.detect_active_combat_visual(post_walk):
+                self.ctx.log("[旅馆] ⚡ 前进一步后视觉检测到刷出的敌人血条，立即开战！")
+                need_combat = True
+                break
+            self.ctx.sleep(0.14)
 
         if need_combat:
-            status = self._run_hotel_lead_combat(max_seconds=120.0)
+            status = self._run_hotel_lead_combat(max_seconds=140.0)
             if status == "settled":
                 self._rooms_cleared += 1
                 return "settled", inside_shop_done
