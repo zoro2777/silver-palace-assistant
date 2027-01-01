@@ -561,3 +561,22 @@ def test_silver_city_stroll_and_priority_character_flow(monkeypatch) -> None:
     assert gifted_order == ["阿芙", "库拉蒂"]
     assert stroll_order == ["阿芙", "库拉蒂"]
     assert task.strolls_completed == 2
+
+
+def test_hilbert_hotel_skips_daily_squad_detection(monkeypatch) -> None:
+    """Hilbert Hotel uses its own independent squad and must NOT detour to daily squad detection."""
+    from sp_assistant.tasks.hilbert_hotel import HilbertHotelTask
+
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=False)
+    ctx.profile.hilbert_hotel.enabled = True
+    ctx.profile.hilbert_hotel.team_id = "auto"
+
+    visited: list[str] = []
+    monkeypatch.setattr(ctx, "goto_screen", lambda target, start_screen=None: visited.append(target) or [])
+    task = HilbertHotelTask(ctx)
+    monkeypatch.setattr(task, "_read_weekly_points", lambda: (0, 3000))
+
+    res = task.goto_hotel()
+    assert res.status.value == "success"
+    assert visited == ["hilbert_hotel"]
+    assert ctx.detected_squad is None

@@ -22,7 +22,6 @@ import cv2
 import numpy as np
 import yaml
 
-from sp_assistant.combat.auto_planner import detect_live_squad, synthesize_team_rotation
 from sp_assistant.combat.engine import AutoBattleOperator, _send_win32_middle_click
 from sp_assistant.combat.flash_detector import AsyncFlashWatcher, FlashClassifierDetector
 from sp_assistant.combat.loader import CombatAssetRepository
@@ -215,24 +214,18 @@ class HilbertHotelTask(Operation):
                 return int(m.group(1)), int(m.group(2))
         return None
 
-    @operation_node("战前识别编队并进入希尔伯特旅馆", is_start=True)
+    @operation_node("进入希尔伯特旅馆", is_start=True)
     def goto_hotel(self) -> NodeResult:
         cfg = self.ctx.profile.hilbert_hotel
         if not cfg.enabled:
             return NodeResult.skipped("希尔伯特旅馆周常未启用")
 
-        if cfg.team_id == "auto":
-            members = self.ctx.detected_squad
-            if not members:
-                members = detect_live_squad(self.ctx, self.combat_repo)
-                self.ctx.detected_squad = members
-            self._prepared_rotation = synthesize_team_rotation(members, self.combat_repo)
-        else:
+        # Hilbert Hotel uses its own independent squad inside the hotel prep screen;
+        # never detour to the daily-domain 编队 screen before entering the hotel.
+        if cfg.team_id and cfg.team_id != "auto":
             self._prepared_rotation = self.combat_repo.get_team(cfg.team_id)
-
-        if self._prepared_rotation and self._prepared_rotation.members:
-            self._active_lead_id = self._prepared_rotation.members[0]
-            self.ctx.log(f"[旅馆] 当前主控(1号位)：{self._active_lead_id}，将按对应攻略选择催化剂")
+            if self._prepared_rotation and self._prepared_rotation.members:
+                self._active_lead_id = self._prepared_rotation.members[0]
 
         self.ctx.goto_screen("hilbert_hotel")
         pts = self._read_weekly_points()
@@ -1398,7 +1391,7 @@ class HilbertHotelTask(Operation):
                 return
             self.ctx.sleep(1.0)
 
-    @node_from("战前识别编队并进入希尔伯特旅馆")
+    @node_from("进入希尔伯特旅馆")
     @operation_node("执行旅馆周常轮次")
     def run_hotel_cycles(self) -> NodeResult:
         cfg = self.ctx.profile.hilbert_hotel
