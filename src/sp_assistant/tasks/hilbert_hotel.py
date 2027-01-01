@@ -95,6 +95,10 @@ class HilbertHotelTask(Operation):
     GRAPPLE_KEYWORDS = ("钩索", "抓取", "牵引", "飞跃")
     GRAPPLE_KEY = "f"
     GRAPPLE_ROI = Rect(480, 60, 1440, 340)
+    # Third-person character stands slightly right of screen center (960) -> align targets to 985px
+    ALIGN_TARGET_X = 985
+    # Tight 490x150 ROI around live-calibrated [F] (936..955, 553..575) + prompt label (1062..1143, 552..576)
+    INTERACT_PROMPT_ROI = Rect(890, 495, 1380, 645)
 
     def __init__(self, ctx: SPContext) -> None:
         super().__init__(ctx, op_name=self.TASK_NAME, max_steps=260)
@@ -104,6 +108,9 @@ class HilbertHotelTask(Operation):
         self._rooms_cleared: int = 0
         self._prepared_rotation: TeamRotationConfig | None = None
         self._active_lead_id: str = "cinderella"
+        self._resume_mode: str = "outside"  # "outside" | "in_room" | "in_lobby" | "settled"
+        self._resume_room_idx: int = 1
+        self._resume_total_rooms: int = 12
 
     def _load_hotel_guides(self) -> dict:
         guide_path = self.ctx.assets_dir / "game_data" / "hilbert_hotel_guides.yml"
@@ -214,6 +221,43 @@ class HilbertHotelTask(Operation):
                 return int(m.group(1)), int(m.group(2))
         return None
 
+    def _detect_active_hotel_state(self, safe_img: np.ndarray) -> tuple[str, int, int]:
+        """Detect whether the game is already mid-run in Hilbert Hotel for seamless resume.
+
+        Returns `(mode, current_room, total_rooms)` where mode is:
+          - `"settled"`: already on final settlement screen
+          - `"in_room"`: already inside a hotel room, dialogue, or catalyst/card picker
+          - `"in_lobby"`: already inside the Hilbert Hotel lobby (rules/check-in screen)
+          - `"outside"`: outside the hotel (normal navigation needed)
+        """
+        if self._is_hotel_settled(safe_img):
+            return "settled", 1, 12
+
+        top_left_hits = self.ctx.vision.ocr_rect(safe_img, Rect(35, 35, 380, 345))
+        top_joined = " ".join(t for t, _, _ in top_left_hits)
+        prog_match = re.search(r"(\d+)\s*/\s*(\d+)", top_joined)
+        if prog_match and any(
+            k in top_joined
+            for k in ("进度", "摩登时代", "层级", "与目标交互", "选择一扇门", "随机事件", "击败", "首领", "补给")
+        ):
+            cur_r = max(1, int(prog_match.group(1)))
+            tot_r = max(cur_r, int(prog_match.group(2)))
+            return "in_room", cur_r, tot_r
+
+        # Catalyst / Concierge / Souvenir card selection screen inside an active run
+        if any(k in top_joined for k in ("催化剂", "礼宾卡", "纪念品")):
+            return "in_room", 1, 12
+
+        # Active random-event dialogue / room without visible progress text
+        if any(k in top_joined for k in ("与目标交互后进行随机事件", "与目标交互开启战斗", "选择一扇门")):
+            return "in_room", 1, 12
+
+        # Hilbert Hotel lobby screen ("规则说明" top-right or "登记入住"/"继续" bottom-right)
+        if self.ctx.vision.find_text(safe_img, Rect(1600, 35, 1800, 100), "规则说明", lcs_threshold=0.6).found:
+            return "in_lobby", 1, 12
+
+        return "outside", 1, 12
+
     @operation_node("进入希尔伯特旅馆", is_start=True)
     def goto_hotel(self) -> NodeResult:
         cfg = self.ctx.profile.hilbert_hotel
@@ -226,6 +270,21 @@ class HilbertHotelTask(Operation):
             self._prepared_rotation = self.combat_repo.get_team(cfg.team_id)
             if self._prepared_rotation and self._prepared_rotation.members:
                 self._active_lead_id = self._prepared_rotation.members[0]
+
+        self._resume_mode = "outside"
+        self._resume_room_idx = 1
+        self._resume_total_rooms = 12
+        if not self.ctx.dry_run:
+            safe = mask_uid_region(self.ctx.controller.capture())
+            mode, cur_r, tot_r = self._detect_active_hotel_state(safe)
+            if mode != "outside":
+                self._resume_mode = mode
+                self._resume_room_idx = cur_r
+                self._resume_total_rooms = tot_r
+                self.ctx.log(
+                    f"[旅馆] ✅ 检测到已在希尔伯特旅馆进度中（状态={mode}，当前进度 {cur_r}/{tot_r}），直接无缝续接！"
+                )
+                return NodeResult.ok(resumed=True, resume_mode=mode, room=cur_r)
 
         self.ctx.goto_screen("hilbert_hotel")
         pts = self._read_weekly_points()
@@ -640,7 +699,7 @@ class HilbertHotelTask(Operation):
                 matches.append((txt, rect))
         if not matches:
             return None
-        return min(matches, key=lambda item: abs(item[1].center.x - 960))
+        return min(matches, key=lambda item: abs(item[1].center.x - self.ALIGN_TARGET_X))
 
     def _center_door_in_place(
         self,
@@ -661,7 +720,7 @@ class HilbertHotelTask(Operation):
             if hit is None:
                 return last_hit
             last_hit = hit
-            err_x = hit[1].center.x - 960
+            err_x = hit[1].center.x - self.ALIGN_TARGET_X
             if abs(err_x) <= tol_px:
                 return hit
             turn_dx = max(-1500, min(1500, int(err_x * 2.6)))
@@ -689,7 +748,7 @@ class HilbertHotelTask(Operation):
             if hit is None:
                 return last_hit
             last_hit = hit
-            err_x = hit[1].center.x - 960
+            err_x = hit[1].center.x - self.ALIGN_TARGET_X
             if abs(err_x) <= tol_px:
                 return hit
             if abs(err_x) > 220 or (prev_abs_err is not None and abs(err_x) >= prev_abs_err - 10):
@@ -720,7 +779,7 @@ class HilbertHotelTask(Operation):
             hits = self.ctx.vision.ocr_rect(safe, Rect(360, 40, 1560, 380))
             g_hit = next(((t, r) for t, _, r in hits if any(k in t for k in self.GRAPPLE_KEYWORDS)), None)
             if g_hit is not None:
-                err_x = g_hit[1].center.x - 960
+                err_x = g_hit[1].center.x - self.ALIGN_TARGET_X
                 if abs(err_x) > 120:
                     self.ctx.controller.move_mouse_relative(
                         dx=max(-1400, min(1400, int(err_x * 2.4))), dy=0, steps=6
@@ -786,7 +845,7 @@ class HilbertHotelTask(Operation):
             if hit is None:
                 return last_hit
             last_hit = hit
-            err_x = hit[1].center.x - 960
+            err_x = hit[1].center.x - self.ALIGN_TARGET_X
             if abs(err_x) <= tol_px:
                 return hit
             turn_dx = max(-1500, min(1500, int(err_x * 2.6)))
@@ -813,61 +872,146 @@ class HilbertHotelTask(Operation):
                 self.ctx.sleep(0.22)
         return None
 
+    def _read_interact_prompt(self, safe_img: np.ndarray) -> str:
+        """Fast OCR strictly on the compact [F] interact prompt ROI (~25ms per check)."""
+        hits = self.ctx.vision.ocr_rect(safe_img, self.INTERACT_PROMPT_ROI)
+        return " ".join(t for t, _, _ in hits)
+
+    def _press_f_and_verify_interaction(
+        self,
+        before_top: str,
+        prompt_keywords: tuple[str, ...],
+        target_label: str,
+    ) -> bool:
+        """Press F and verify the event/shop/heal/battle interaction actually triggered (retrying if F stayed visible)."""
+        for f_try in range(3):
+            if self.ctx.should_stop():
+                return False
+            self.ctx.controller.key_press("f", hold_sec=0.08)
+            self.ctx.sleep(0.85)
+            after = mask_uid_region(self.ctx.controller.capture())
+            if self._is_hotel_settled(after):
+                return True
+            bot_right = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(after, Rect(1700, 900, 1915, 1065)))
+            # Dialogue / Shop UI / Card selection / Loading hides the 3D sprint/jump HUD immediately!
+            if not any(k in bot_right for k in ("冲刺", "跳跃", "缓行")):
+                return True
+            after_top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(after, Rect(40, 35, 380, 345)))
+            if before_top and after_top and after_top != before_top and "选择一扇门" in after_top:
+                return True
+            # Check if F prompt disappeared (e.g. instant heal table or combat started)
+            rem_prompt = self._read_interact_prompt(after)
+            if not any(k in rem_prompt for k in prompt_keywords):
+                # For instant actions (heal table / battle start), disappearing F prompt means triggered
+                if any(k in target_label for k in ("生命", "战斗", "首领")):
+                    return True
+                # For random event, if still showing "与目标交互后进行随机事件", do NOT treat as triggered!
+                if "与目标交互" not in after_top:
+                    return True
+                return False
+            self.ctx.log(f"[旅馆] 按 F 后提示「{rem_prompt}」仍在，重试按 F ({f_try + 2}/3)")
+        return False
+
     def _walk_to_interactable_and_press_f(
         self,
         label_keywords: tuple[str, ...],
         prompt_keywords: tuple[str, ...],
         *,
-        max_steps: int = 12,
+        max_steps: int = 28,
     ) -> bool:
-        """Pan IN PLACE to center an in-room target (heal table / shop NPC / event NPC), walk around obstacles, press F."""
+        """Align right-offset character to in-room target, approach with distance-adaptive short strides,
+        poll compact [F] ROI immediately on every step, and verify interaction (backstep on true overshoot).
+        """
+        safe_init = mask_uid_region(self.ctx.controller.capture())
+        before_top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe_init, Rect(40, 35, 380, 345)))
+
+        # Fast path: already standing at [F] prompt (e.g. on mid-run resume!) -> trigger immediately!
+        init_prompt = self._read_interact_prompt(safe_init)
+        if any(k in init_prompt for k in prompt_keywords):
+            self.ctx.log(f"[旅馆] 已在目标交互点旁，检测到提示「{init_prompt}」，立即按 F 交互")
+            if self._press_f_and_verify_interaction(before_top, prompt_keywords, label_keywords[0]):
+                return True
+
         hit = self._scan_360_for_label_in_place(label_keywords)
         if hit is None:
             return False
-        self.ctx.log(f"[旅馆] 原地锁定室内目标「{hit[0]}」(x={hit[1].center.x})，直线靠近交互")
+        self.ctx.log(f"[旅馆] 原地锁定室内目标「{hit[0]}」(x={hit[1].center.x}, y={hit[1].center.y})，直线靠近交互")
 
         stalled_steps = 0
-        last_y: int | None = None
+        miss_streak = 0
+        overshoot_recoveries = 0
+        last_y: int | None = hit[1].center.y
         strafe_dir = "a"
-        for step in range(max_steps):
+        for _step in range(max_steps):
             if self.ctx.should_stop():
                 return False
             safe = mask_uid_region(self.ctx.controller.capture())
-            prompt = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(880, 430, 1360, 660)))
+            prompt = self._read_interact_prompt(safe)
             if any(k in prompt for k in prompt_keywords):
-                self.ctx.log(f"[旅馆] 到达「{hit[0]}」旁，检测到提示「{prompt}」，按 F 交互")
-                self.ctx.controller.key_press("f", hold_sec=0.08)
-                self.ctx.sleep(1.4)
-                return True
+                self.ctx.log(f"[旅馆] 到达「{hit[0]}」旁，快速识别到提示「{prompt}」，停止前进并按 F 交互")
+                if self._press_f_and_verify_interaction(before_top, prompt_keywords, hit[0]):
+                    return True
 
             cur = self._find_matching_label(safe, label_keywords)
             if cur is not None:
-                if abs(cur[1].center.x - 960) > 95:
-                    self._center_target_in_place(label_keywords, tol_px=65, max_turns=4)
+                miss_streak = 0
+                if abs(cur[1].center.x - self.ALIGN_TARGET_X) > 65:
+                    self._center_target_in_place(label_keywords, tol_px=45, max_turns=4)
+                    # Check F prompt immediately after camera re-centering before taking any W step!
+                    post_turn_prompt = self._read_interact_prompt(mask_uid_region(self.ctx.controller.capture()))
+                    if any(k in post_turn_prompt for k in prompt_keywords):
+                        self.ctx.log(f"[旅馆] 对齐后检测到提示「{post_turn_prompt}」，立即按 F 交互")
+                        if self._press_f_and_verify_interaction(before_top, prompt_keywords, hit[0]):
+                            return True
                     continue
-                if last_y is not None and abs(cur[1].center.y - last_y) <= 10:
+                if last_y is not None and abs(cur[1].center.y - last_y) <= 6:
                     stalled_steps += 1
                 else:
                     stalled_steps = 0
                 last_y = cur[1].center.y
-                if stalled_steps >= 3:
+                if stalled_steps >= 5:
                     self.ctx.log(f"[旅馆] 靠近「{hit[0]}」受阻（疑似桌子），向 {strafe_dir.upper()} 绕行")
-                    self.ctx.controller.key_press("s", hold_sec=0.30)
-                    self.ctx.controller.key_press(strafe_dir, hold_sec=0.75)
-                    self.ctx.controller.key_press("w", hold_sec=0.45)
+                    self.ctx.controller.key_press("s", hold_sec=0.25)
+                    self.ctx.controller.key_press(strafe_dir, hold_sec=0.65)
+                    self.ctx.controller.key_press("w", hold_sec=0.35)
                     strafe_dir = "d" if strafe_dir == "a" else "a"
                     stalled_steps = 0
-                    self._center_target_in_place(label_keywords, tol_px=65, max_turns=4)
+                    self._center_target_in_place(label_keywords, tol_px=45, max_turns=4)
                     continue
-                self.ctx.controller.key_press("w", hold_sec=0.42)
-                self.ctx.sleep(0.18)
+                # Overhead label y DECREASES as we get closer -> shorten W stride near target so we NEVER overshoot F!
+                if cur[1].center.y > 280:
+                    step_hold, step_wait = 0.20, 0.05
+                elif cur[1].center.y > 240:
+                    step_hold, step_wait = 0.13, 0.05
+                else:
+                    step_hold, step_wait = 0.09, 0.04
+                self.ctx.controller.key_press("w", hold_sec=step_hold)
+                self.ctx.sleep(step_wait)
             else:
-                if step >= 2:
-                    self.ctx.controller.key_press("f", hold_sec=0.08)
-                    self.ctx.sleep(1.2)
-                    return True
-                self.ctx.controller.key_press("w", hold_sec=0.35)
-                self.ctx.sleep(0.18)
+                # Guard against 1-frame translucent label OCR flicker before assuming overshoot!
+                miss_streak += 1
+                if miss_streak < 2:
+                    self.ctx.sleep(0.10)
+                    continue
+                miss_streak = 0
+                overshoot_recoveries += 1
+                self.ctx.log(f"[旅馆] 目标标签离开视野，轻退一步检测 F 提示（恢复 {overshoot_recoveries}/3）")
+                self.ctx.controller.key_press("s", hold_sec=0.22)
+                self.ctx.sleep(0.08)
+                back_prompt = self._read_interact_prompt(mask_uid_region(self.ctx.controller.capture()))
+                if any(k in back_prompt for k in prompt_keywords):
+                    self.ctx.log(f"[旅馆] 后退一步命中提示「{back_prompt}」，按 F 交互")
+                    if self._press_f_and_verify_interaction(before_top, prompt_keywords, hit[0]):
+                        return True
+                if overshoot_recoveries >= 3:
+                    return False
+                self.ctx.controller.key_press("s", hold_sec=0.32)
+                self.ctx.sleep(0.12)
+                re_hit = self._scan_360_for_label_in_place(label_keywords)
+                if re_hit is not None:
+                    hit = re_hit
+                    last_y = re_hit[1].center.y
+                    stalled_steps = 0
         return False
 
     def _read_shop_currency(self, safe_img: np.ndarray) -> int | None:
@@ -1091,7 +1235,7 @@ class HilbertHotelTask(Operation):
             return False
 
         # Pick best door by priority: 0 (Boss) < 1 (Shop/Event) < 2 (Normal Combat) < 3 (Challenge Combat)
-        best = min(discovered, key=lambda d: (d.priority, abs(d.rect.center.x - 960)))
+        best = min(discovered, key=lambda d: (d.priority, abs(d.rect.center.x - self.ALIGN_TARGET_X)))
         unique_summary = ", ".join(sorted({f"{d.label}(P{d.priority})" for d in discovered}))
         self.ctx.log(
             f"[旅馆] 原地扫描发现门：[{unique_summary}] → 优先选择「{best.label}」(P{best.priority})"
@@ -1159,7 +1303,11 @@ class HilbertHotelTask(Operation):
                 if rect.y2 <= 640 and self.classify_door_label(txt, inside_shop_done=inside_shop_done) == target_prio:
                     door_candidates.append((txt, rect))
 
-            cur_hit = min(door_candidates, key=lambda item: abs(item[1].center.x - 960)) if door_candidates else None
+            cur_hit = (
+                min(door_candidates, key=lambda item: abs(item[1].center.x - self.ALIGN_TARGET_X))
+                if door_candidates
+                else None
+            )
 
             if cur_prog and before_prog and cur_prog != before_prog:
                 self.ctx.log(f"[旅馆] 已穿门进入下一房间：{before_prog} → {cur_prog}")
@@ -1193,10 +1341,10 @@ class HilbertHotelTask(Operation):
 
             if cur_hit is not None:
                 lost_steps = 0
-                err_x = cur_hit[1].center.x - 960
-                if abs(err_x) > 90:
+                err_x = cur_hit[1].center.x - self.ALIGN_TARGET_X
+                if abs(err_x) > 85:
                     # BetterGI A/D strafe back to doorway centerline (converges in <=2 taps, then walks W!)
-                    self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=60, max_steps=2)
+                    self._strafe_align_door(target_prio, inside_shop_done=inside_shop_done, tol_px=55, max_steps=2)
                 if last_label_y is not None and abs(cur_hit[1].center.y - last_label_y) <= 10:
                     stalled_steps += 1
                 else:
@@ -1243,8 +1391,9 @@ class HilbertHotelTask(Operation):
                     lost_steps = 0
                     continue
 
-            self.ctx.controller.key_press("w", hold_sec=0.60)
-            self.ctx.sleep(0.18)
+            door_hold = 0.28 if (last_label_y is not None and last_label_y <= 255) else 0.48
+            self.ctx.controller.key_press("w", hold_sec=door_hold)
+            self.ctx.sleep(0.10 if door_hold < 0.35 else 0.16)
         return False
 
     def _read_room_progress(self) -> str:
@@ -1285,11 +1434,20 @@ class HilbertHotelTask(Operation):
         # IMPORTANT: Do NOT misclassify "与目标交互开启战斗/首领" (e.g. 12/12 Boss room) as a Random Event!
         if "随机事件" in top0 or ("与目标交互" in top0 and "战斗" not in top0 and "首领" not in top0):
             self.ctx.log("[旅馆] 识别为「随机事件」房间：原地寻找事件目标并交互对话（默认选第 1 项）")
-            interacted = self._walk_to_interactable_and_press_f(
-                ("随机事件", "事件"),
-                ("对话", "查看", "调查", "交互", "接听", "事件", "开启", "触碰", "探索", "交谈", "检查", "打开", "F"),
-                max_steps=12,
-            )
+            ev_prompt_kws = ("开启事件", "开启", "事件", "对话", "查看", "调查", "交互", "接听", "触碰", "探索", "交谈", "检查", "打开")
+            interacted = False
+            for ev_attempt in range(2):
+                interacted = self._walk_to_interactable_and_press_f(
+                    ("随机事件", "事件"),
+                    ev_prompt_kws,
+                    max_steps=28,
+                )
+                if interacted:
+                    break
+                if ev_attempt == 0:
+                    self.ctx.log("[旅馆] 随机事件首次靠近未触发交互，后退重试锁定事件目标")
+                    self.ctx.controller.key_press("s", hold_sec=0.6)
+                    self.ctx.sleep(0.15)
             if interacted:
                 self._handle_random_event_dialogue(preferred_catalysts)
             self._rooms_cleared += 1
@@ -1301,8 +1459,8 @@ class HilbertHotelTask(Operation):
             self.ctx.log("[旅馆] 识别为首领/战斗开启房间：原地锁定开启战斗目标并触发战斗")
             started = self._walk_to_interactable_and_press_f(
                 ("首领战斗", "开启战斗", "首领"),
-                ("开启战斗", "挑战", "首领", "战斗", "F"),
-                max_steps=12,
+                ("开启战斗", "挑战", "首领", "战斗"),
+                max_steps=28,
             )
             if started:
                 self.ctx.sleep(1.8)
@@ -1402,39 +1560,56 @@ class HilbertHotelTask(Operation):
             f"最多 {cfg.max_runs} 轮（单主控持续连招 + 2/3/4 满能量协战技）"
         )
 
-        if not self._enter_hotel_lobby():
-            return NodeResult.fail("未能进入希尔伯特旅馆大厅")
+        if self._resume_mode == "outside":
+            if not self._enter_hotel_lobby():
+                return NodeResult.fail("未能进入希尔伯特旅馆大厅")
 
         for run_idx in range(1, cfg.max_runs + 1):
             if self.ctx.should_stop():
                 break
-            self.ctx.log(f"[旅馆] 第 {run_idx}/{cfg.max_runs} 轮入住开始")
-            if not self._prepare_and_checkin():
-                self.ctx.log("[旅馆] 入住流程未就绪，中止本轮")
-                break
+            resuming_room = self._resume_mode == "in_room"
+            resuming_settled = self._resume_mode == "settled"
+            start_room_idx = self._resume_room_idx if resuming_room else 1
+            if resuming_room and self._resume_total_rooms > rooms_per_run and cfg.strategy != "floor1_speedrun":
+                rooms_per_run = self._resume_total_rooms
+            self._resume_mode = "outside"
 
-            self._handle_card_selection_screens(cfg.preferred_catalysts)
-            settled = False
+            if resuming_settled:
+                self.ctx.log("[旅馆] 检测到当前停留在旅馆结算页，直接完成退房结算")
+                settled = True
+            else:
+                if resuming_room:
+                    self.ctx.log(
+                        f"[旅馆] 第 {run_idx}/{cfg.max_runs} 轮从第 {start_room_idx}/{self._resume_total_rooms} 间房无缝续接继续探索！"
+                    )
+                else:
+                    self.ctx.log(f"[旅馆] 第 {run_idx}/{cfg.max_runs} 轮入住开始")
+                    if not self._prepare_and_checkin():
+                        self.ctx.log("[旅馆] 入住流程未就绪，中止本轮")
+                        break
 
-            for room_idx in range(1, rooms_per_run + 1):
-                if self.ctx.should_stop():
-                    break
-                prog = self._read_room_progress() if not self.ctx.dry_run else f"{room_idx}/12"
-                self.ctx.log(f"[旅馆] 清理第 {room_idx} 间房（进度 {prog or '?'}）")
-                outcome, inside_shop_done = self._clear_single_room(cfg.preferred_catalysts)
-                if outcome == "settled":
-                    self.ctx.log("[旅馆] ✅ 检测到旅馆通关/结算界面！")
-                    settled = True
-                    break
-                if outcome == "stopped":
-                    break
+                self._handle_card_selection_screens(cfg.preferred_catalysts)
+                settled = False
 
-                if room_idx < rooms_per_run and not self.ctx.should_stop():
-                    moved = self._enter_next_portal_door(inside_shop_done=inside_shop_done)
-                    if not moved and not self.ctx.dry_run:
-                        if self._is_hotel_settled(mask_uid_region(self.ctx.controller.capture())):
-                            settled = True
-                            break
+                for room_idx in range(start_room_idx, rooms_per_run + 1):
+                    if self.ctx.should_stop():
+                        break
+                    prog = self._read_room_progress() if not self.ctx.dry_run else f"{room_idx}/12"
+                    self.ctx.log(f"[旅馆] 清理第 {room_idx} 间房（进度 {prog or '?'}）")
+                    outcome, inside_shop_done = self._clear_single_room(cfg.preferred_catalysts)
+                    if outcome == "settled":
+                        self.ctx.log("[旅馆] ✅ 检测到旅馆通关/结算界面！")
+                        settled = True
+                        break
+                    if outcome == "stopped":
+                        break
+
+                    if room_idx < rooms_per_run and not self.ctx.should_stop():
+                        moved = self._enter_next_portal_door(inside_shop_done=inside_shop_done)
+                        if not moved and not self.ctx.dry_run:
+                            if self._is_hotel_settled(mask_uid_region(self.ctx.controller.capture())):
+                                settled = True
+                                break
 
             if settled:
                 self._finish_settlement_screen()

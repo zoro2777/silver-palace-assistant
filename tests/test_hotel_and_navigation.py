@@ -565,6 +565,8 @@ def test_silver_city_stroll_and_priority_character_flow(monkeypatch) -> None:
 
 def test_hilbert_hotel_skips_daily_squad_detection(monkeypatch) -> None:
     """Hilbert Hotel uses its own independent squad and must NOT detour to daily squad detection."""
+    import numpy as np
+
     from sp_assistant.tasks.hilbert_hotel import HilbertHotelTask
 
     ctx = SPContext(project_root=PROJECT_ROOT, dry_run=False)
@@ -572,11 +574,82 @@ def test_hilbert_hotel_skips_daily_squad_detection(monkeypatch) -> None:
     ctx.profile.hilbert_hotel.team_id = "auto"
 
     visited: list[str] = []
+    monkeypatch.setattr(ctx.controller, "capture", lambda: np.zeros((1080, 1920, 3), dtype=np.uint8))
     monkeypatch.setattr(ctx, "goto_screen", lambda target, start_screen=None: visited.append(target) or [])
     task = HilbertHotelTask(ctx)
+    monkeypatch.setattr(task, "_detect_active_hotel_state", lambda _f: ("outside", 1, 12))
     monkeypatch.setattr(task, "_read_weekly_points", lambda: (0, 3000))
 
     res = task.goto_hotel()
     assert res.status.value == "success"
     assert visited == ["hilbert_hotel"]
     assert ctx.detected_squad is None
+
+
+def test_hilbert_hotel_mid_run_resume_from_room3(monkeypatch) -> None:
+    """When already inside Room 3/12, HilbertHotelTask must resume seamlessly without navigating or re-checking in."""
+    import numpy as np
+
+    from sp_assistant.core.resolution import Rect
+    from sp_assistant.tasks.hilbert_hotel import HilbertHotelTask
+
+    ctx = SPContext(project_root=PROJECT_ROOT, dry_run=False)
+    ctx.profile.hilbert_hotel.enabled = True
+    ctx.profile.hilbert_hotel.strategy = "full_clear"
+    ctx.profile.hilbert_hotel.max_runs = 1
+
+    task = HilbertHotelTask(ctx)
+    blank = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    monkeypatch.setattr(ctx.controller, "capture", lambda: blank)
+    monkeypatch.setattr(ctx, "sleep", lambda _s: None)
+
+    def _fake_ocr_rect(_f, rect: Rect):
+        if rect.x2 <= 400 and rect.y2 <= 360:
+            return [
+                ("进度", 1.0, Rect(51, 118, 104, 148)),
+                ("3/12", 1.0, Rect(47, 147, 119, 187)),
+                ("摩登时代层级难度1", 0.95, Rect(52, 244, 260, 270)),
+                ("与目标交互后进行随机事件", 1.0, Rect(79, 294, 323, 320)),
+            ]
+        return []
+
+    monkeypatch.setattr(ctx.vision, "ocr_rect", _fake_ocr_rect)
+    monkeypatch.setattr(
+        ctx.vision,
+        "find_text",
+        lambda *a, **kw: type("H", (), {"found": False, "center": None, "text": ""})(),
+    )
+
+    assert task._detect_active_hotel_state(blank) == ("in_room", 3, 12)
+
+    visited: list[str] = []
+    monkeypatch.setattr(ctx, "goto_screen", lambda target, start_screen=None: visited.append(target) or [])
+    res_goto = task.goto_hotel()
+    assert res_goto.status.value == "success"
+    assert visited == []  # Did NOT leave the hotel room!
+    assert task._resume_mode == "in_room"
+    assert task._resume_room_idx == 3
+
+    lobby_called = []
+    checkin_called = []
+    cleared_rooms: list[int] = []
+    monkeypatch.setattr(task, "_enter_hotel_lobby", lambda: lobby_called.append(True) or True)
+    monkeypatch.setattr(task, "_prepare_and_checkin", lambda: checkin_called.append(True) or True)
+    monkeypatch.setattr(task, "_handle_card_selection_screens", lambda _p: 0)
+    monkeypatch.setattr(task, "_read_room_progress", lambda: f"{3 + len(cleared_rooms)}/12")
+
+    def _fake_clear(_p):
+        cur = 3 + len(cleared_rooms)
+        cleared_rooms.append(cur)
+        return ("settled" if cur >= 5 else "cleared"), False
+
+    monkeypatch.setattr(task, "_clear_single_room", _fake_clear)
+    monkeypatch.setattr(task, "_enter_next_portal_door", lambda inside_shop_done=False: True)
+    monkeypatch.setattr(task, "_finish_settlement_screen", lambda: None)
+
+    res_run = task.run_hotel_cycles()
+    assert res_run.status.value == "success"
+    assert lobby_called == []
+    assert checkin_called == []
+    assert cleared_rooms == [3, 4, 5]
+    assert task.ALIGN_TARGET_X == 985
