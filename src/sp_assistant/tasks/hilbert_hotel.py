@@ -76,17 +76,22 @@ class HilbertHotelTask(Operation):
         "3": Rect(262, 785, 322, 855),
         "4": Rect(195, 880, 260, 945),
     }
-    # Supply Shop shelf item card centers (Row1: 催化剂, Row2: 礼宾卡, Row3: 纪念品) at 1080p
+    # Supply Shop shelf item card centers (Row1: 3x 催化剂, Row2: 3x 礼宾卡, Row3: 3x 礼宾卡/纪念品) at 1080p
     SHOP_ITEM_POINTS: tuple[Point, ...] = (
         Point(122, 265),
         Point(296, 265),
+        Point(470, 265),
         Point(122, 545),
         Point(296, 545),
         Point(470, 545),
-        Point(122, 825),
+        Point(122, 795),
+        Point(296, 795),
+        Point(470, 795),
     )
     SHOP_BUY_POINT = Point(1662, 989)
-    SHOP_CURRENCY_RECT = Rect(1615, 38, 1755, 84)
+    SHOP_BACK_POINT = Point(65, 66)
+    # Start x at 1646 (to the right of the circular coin icon) so OCR never reads the coin icon as '9'/'0'
+    SHOP_CURRENCY_RECT = Rect(1646, 36, 1765, 88)
     # 3000-point Weekly Reward (每周报酬) milestone columns at 1080p: 500, 1000, 1500, 2000, 2500, 3000
     WEEKLY_REWARD_MILESTONES: tuple[tuple[int, Point], ...] = (
         (500, Point(595, 490)),
@@ -223,10 +228,10 @@ class HilbertHotelTask(Operation):
         if not t:
             return None
         # Never treat interior heal table as a portal door
-        if any(k in t for k in ("恢复生命", "回复生命", "生命值", "回复全部")):
+        if any(k in t for k in ("恢复生命", "回复生命", "生命值", "命值", "回复全部")):
             return None
-        # When already inside a supply shop room and done shopping, ignore the interior NPC label
-        if inside_shop_done and any(k in t for k in ("补给商店", "商店", "商人", "售货")):
+        # When already inside a supply shop room and done shopping, ignore the interior NPC label (incl. truncated "补给，")
+        if inside_shop_done and any(k in t for k in ("补给商店", "补给", "商店", "商人", "售货")):
             return None
 
         if "首领" in t or "BOSS" in t.upper():
@@ -1227,12 +1232,21 @@ class HilbertHotelTask(Operation):
             after_top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(after, Rect(40, 35, 380, 345)))
             if before_top and after_top and after_top != before_top and "选择一扇门" in after_top:
                 return True
+            # Shop NPC interaction MUST actually leave 3D HUD (open Shop UI / NPC dialogue) — never falsely succeed in 3D!
+            if any(k in target_label for k in ("补给", "商店", "商人")):
+                top_ui = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(after, Rect(60, 25, 420, 120)))
+                buy_ui = self.ctx.vision.find_text(after, Rect(1520, 930, 1820, 1040), "购买", lcs_threshold=0.6)
+                if any(k in top_ui for k in ("商店", "补给", "售货")) or buy_ui.found:
+                    return True
+                self.ctx.log(f"[旅馆] 按 F 后仍停留在 3D 场景未打开商店界面，重试按 F ({f_try + 2}/3)")
+                continue
+
             # Check if F prompt disappeared (e.g. instant heal table or combat started)
             still_has_f, rem_prompt = self._has_valid_f_prompt(
                 after, exclude_keywords=exclude_keywords, prompt_keywords=prompt_keywords
             )
             if not still_has_f:
-                if any(k in target_label for k in ("生命", "战斗", "首领")):
+                if any(k in target_label for k in ("生命", "命值", "恢复", "回复", "战斗", "首领")):
                     return True
                 if "与目标交互" not in after_top:
                     return True
@@ -1384,18 +1398,21 @@ class HilbertHotelTask(Operation):
 
         # 1. Heal full HP at the table (skip 360° scan if heal label is already gone while 补给商店 is visible!)
         init_shop_frame = mask_uid_region(self.ctx.controller.capture())
-        init_shop_labels = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(init_shop_frame, DEFAULT_LABEL_ROI))
+        init_shop_hits = self.ctx.vision.ocr_rect(init_shop_frame, DEFAULT_LABEL_ROI)
+        init_shop_labels = " ".join(
+            t for t, _, r in init_shop_hits if not (r.x2 < 360 and r.y2 < 360)
+        )
         should_try_heal = (
-            any(k in init_shop_labels for k in ("恢复生命", "回复生命", "生命值"))
-            or "补给商店" not in init_shop_labels
+            any(k in init_shop_labels for k in ("恢复生命", "回复生命", "生命值", "命值", "恢复"))
+            or not any(k in init_shop_labels for k in ("补给商店", "补给", "商店"))
         )
         healed = False
         if should_try_heal:
             healed = self._walk_to_interactable_and_press_f(
-                ("恢复生命", "回复生命", "生命值"),
+                ("恢复生命", "回复生命", "生命值", "命值", "恢复"),
                 ("恢复", "回复", "生命", "交互", "使用"),
                 max_steps=28,
-                exclude_keywords=("钩索", "抓取", "牵引", "飞跃", "激励", "购买", "商店"),
+                exclude_keywords=("钩索", "抓取", "牵引", "飞跃", "激励", "购买", "商店", "补给"),
             )
         if healed:
             self.ctx.log("[旅馆] ✅ 已点击桌上回复全部生命，后退侧移绕开桌子前往 NPC")
@@ -1405,7 +1422,7 @@ class HilbertHotelTask(Operation):
 
         # 2. Walk to Shop NPC and open shop UI (accept ANY non-blacklisted [F] prompt via 50Hz visual brake!)
         opened_shop = self._walk_to_interactable_and_press_f(
-            ("补给商店", "商店", "商人"),
+            ("补给商店", "商店", "补给", "商人"),
             ("补给", "商店", "对话", "购买", "交互", "交谈"),
             max_steps=28,
             exclude_keywords=("钩索", "抓取", "牵引", "飞跃", "激励", "恢复", "回复", "生命"),
@@ -1413,7 +1430,7 @@ class HilbertHotelTask(Operation):
         if not opened_shop:
             return True
 
-        # Advance any brief NPC greeting until shop UI opens (up to 4 taps)
+        # Advance any brief NPC greeting until shop UI opens (up to 5 taps)
         in_shop_ui = False
         for _ in range(5):
             if self.ctx.should_stop():
@@ -1436,37 +1453,59 @@ class HilbertHotelTask(Operation):
 
         if in_shop_ui:
             self._buy_affordable_shop_items(preferred_catalysts)
-            # Exit shop UI cleanly
-            for _ in range(3):
-                safe = mask_uid_region(self.ctx.controller.capture())
-                top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(60, 25, 420, 120)))
-                if not any(k in top for k in ("商店", "补给", "售货")):
-                    break
-                self.ctx.controller.key_press("esc", hold_sec=0.06)
-                self.ctx.sleep(1.0)
+            self._close_shop_ui()
 
-        self.ctx.log("[旅馆] 补给商店流程完成，侧移绕开商店 NPC 准备转向出口门进入下一房间")
-        self.ctx.controller.key_press("d", hold_sec=0.70)
-        self.ctx.sleep(0.15)
+        self.ctx.log("[旅馆] 补给商店流程完成，后退侧移绕开商店 NPC 准备转向出口门进入下一房间")
+        self.ctx.controller.key_press("s", hold_sec=0.45)
+        self.ctx.controller.key_press("d", hold_sec=0.75)
+        self.ctx.sleep(0.18)
         return True
 
+    def _close_shop_ui(self) -> bool:
+        """Close the Supply Shop UI cleanly via Esc / top-left back button until 3D exploration HUD returns."""
+        for attempt in range(5):
+            if self.ctx.should_stop():
+                return False
+            safe = mask_uid_region(self.ctx.controller.capture())
+            top = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(60, 25, 420, 120)))
+            buy_btn = self.ctx.vision.find_text(safe, Rect(1520, 930, 1820, 1040), "购买", lcs_threshold=0.6)
+            bot_right = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe, Rect(1700, 900, 1915, 1065)))
+            if (
+                not any(k in top for k in ("商店", "补给", "售货"))
+                and not buy_btn.found
+                and any(k in bot_right for k in ("冲刺", "跳跃", "缓行"))
+            ):
+                return True
+            if attempt in (1, 3):
+                self.ctx.controller.click(self.SHOP_BACK_POINT)
+            else:
+                self.ctx.controller.key_press("esc", hold_sec=0.06)
+            self.ctx.sleep(0.95)
+        return False
+
     def _buy_affordable_shop_items(self, preferred_catalysts: list[str]) -> int:
-        """Buy the first few affordable items from the 1080p Supply Shop shelves, stopping when unable to buy."""
+        """Buy affordable items from the 1080p Supply Shop shelves, stopping when currency is depleted."""
         bought = 0
         consecutive_fails = 0
+        last_known_bal: int | None = None
         for idx, pt in enumerate(self.SHOP_ITEM_POINTS):
             if self.ctx.should_stop():
                 break
             before_frame = mask_uid_region(self.ctx.controller.capture())
-            bal_before = self._read_shop_currency(before_frame)
-            if bal_before is not None and bal_before < 100:
-                self.ctx.log(f"[旅馆] 当前旅馆币余额 {bal_before} 较低，结束采购")
-                break
+            bal_now = self._read_shop_currency(before_frame)
+            bal_before = bal_now if bal_now is not None else last_known_bal
+            if bal_before is not None:
+                last_known_bal = bal_before
+                if bal_before < 100:
+                    self.ctx.log(f"[旅馆] 当前旅馆币余额 {bal_before} 较低，结束采购")
+                    break
 
             self.ctx.controller.click(pt)
             self.ctx.sleep(0.35)
-            self.ctx.controller.click(self.SHOP_BUY_POINT)
-            self.ctx.sleep(1.15)
+            sel_frame = mask_uid_region(self.ctx.controller.capture())
+            buy_hit = self.ctx.vision.find_text(sel_frame, Rect(1520, 930, 1820, 1040), "购买", lcs_threshold=0.6)
+            self.ctx.controller.click(buy_hit.center if (buy_hit.found and buy_hit.center) else self.SHOP_BUY_POINT)
+            self.ctx.sleep(1.10)
 
             after = mask_uid_region(self.ctx.controller.capture())
             # Dismiss any reward / confirmation popup if triggered
@@ -1474,23 +1513,30 @@ class HilbertHotelTask(Operation):
             if close_hint.found:
                 self.ctx.controller.click(Point(960, 880))
                 self.ctx.sleep(0.55)
-                after = mask_uid_region(self.ctx.controller.capture())
             else:
                 confirm_pop = self.ctx.vision.find_text(after, Rect(860, 620, 1320, 820), "确认", lcs_threshold=0.6)
                 if confirm_pop.found and confirm_pop.center:
                     self.ctx.controller.click(confirm_pop.center)
                     self.ctx.sleep(0.75)
-                    after = mask_uid_region(self.ctx.controller.capture())
 
             self._handle_card_selection_screens(preferred_catalysts)
-            bal_after = self._read_shop_currency(after)
+            # Capture a FRESH frame after dismissing popups/cards; if header still occluded by toast, tap blank once
+            after_fresh = mask_uid_region(self.ctx.controller.capture())
+            bal_after = self._read_shop_currency(after_fresh)
+            if bal_after is None:
+                self.ctx.controller.click(Point(960, 880))
+                self.ctx.sleep(0.45)
+                after_fresh = mask_uid_region(self.ctx.controller.capture())
+                bal_after = self._read_shop_currency(after_fresh)
+            if bal_after is not None:
+                last_known_bal = bal_after
             if bal_before is not None and bal_after is not None and bal_after < bal_before:
                 bought += 1
                 consecutive_fails = 0
                 self.ctx.log(f"[旅馆] ✅ 购入商店第 {idx + 1} 件商品（余额 {bal_before} → {bal_after}）")
             else:
                 consecutive_fails += 1
-                if consecutive_fails >= 2:
+                if consecutive_fails >= 4:
                     self.ctx.log(f"[旅馆] 连续 {consecutive_fails} 项无法购买（余额 {bal_after}），退出商店")
                     break
         return bought
@@ -1992,8 +2038,47 @@ class HilbertHotelTask(Operation):
             return "settled", False
 
         top0 = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe0, Rect(40, 35, 380, 345)))
+        room_label_hits = self.ctx.vision.ocr_rect(safe0, DEFAULT_LABEL_ROI)
+        room_labels = " ".join(t for t, _, r in room_label_hits if not (r.x2 < 360 and r.y2 < 360))
 
-        # Fast-path 1: Room is already cleared (e.g. resumed in a cleared room with doors open)
+        # IMPORTANT: Supply Shop rooms ALREADY display "选择一扇门进入下一房间" on entry!
+        # Always check for Supply Shop interior labels BEFORE the "选择一扇门" already-cleared fast-path!
+        # Note: distinguish an interior shop (恢复生命/命值 OR 补给/商店 sitting at mid/lower depth y>=270 alongside an exit door)
+        # from a cleared hall that merely has a distant "补给商店" exit door!
+        has_heal_label = any(k in room_labels for k in ("恢复生命", "回复生命", "生命值", "命值"))
+        has_shop_npc_with_other_door = any(
+            any(k in t for k in ("补给商店", "补给", "商店")) and r.center.y >= 285
+            for t, _, r in room_label_hits
+            if not (r.x2 < 360 and r.y2 < 360)
+        ) and any(
+            "战斗" in t or "首领" in t or "事件" in t
+            for t, _, r in room_label_hits
+            if not (r.x2 < 360 and r.y2 < 360)
+        )
+        # Distinguish "interior Supply Shop room" vs "cleared hall with a distant 补给商店 exit door":
+        # Inside a Supply Shop room, the heal table (恢复生命/命值) is visible OR the NPC is closer (larger y) than the exit door!
+        if has_heal_label or (
+            has_shop_npc_with_other_door
+            and any(
+                any(k in t for k in ("补给商店", "补给", "商店")) and r.center.y >= 300
+                for t, _, r in room_label_hits
+                if not (r.x2 < 360 and r.y2 < 360)
+            )
+            and min(
+                (
+                    r.center.y
+                    for t, _, r in room_label_hits
+                    if not (r.x2 < 360 and r.y2 < 360) and any(k in t for k in ("战斗", "首领", "事件"))
+                ),
+                default=999,
+            )
+            < 285
+        ):
+            self._handle_supply_shop_room(preferred_catalysts)
+            self._rooms_cleared += 1
+            return "cleared", True
+
+        # Fast-path 1: Non-shop room is already cleared (e.g. resumed in a cleared combat/event room with doors open)
         if "选择一扇门" in top0:
             self._rooms_cleared += 1
             return "cleared", False
@@ -2014,13 +2099,6 @@ class HilbertHotelTask(Operation):
             self._rooms_cleared += 1
             safe_imm_end = mask_uid_region(self.ctx.controller.capture())
             return ("settled" if self._is_hotel_settled(safe_imm_end) else "cleared"), False
-
-        # Detect if this room is a Supply Shop room (恢复生命值 / 补给商店 visible anywhere across full width)
-        room_labels = " ".join(t for t, _, _ in self.ctx.vision.ocr_rect(safe0, DEFAULT_LABEL_ROI))
-        if "恢复生命" in room_labels or "回复生命" in room_labels or "补给商店" in room_labels:
-            self._handle_supply_shop_room(preferred_catalysts)
-            self._rooms_cleared += 1
-            return "cleared", True
 
         # Detect if this room is a Random Event room ("与目标交互后进行随机事件")
         # IMPORTANT: Do NOT misclassify "与目标交互开启战斗/首领" (e.g. 12/12 Boss room) as a Random Event!

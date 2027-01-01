@@ -881,3 +881,50 @@ def test_hilbert_hotel_instant_combat_detection_and_no_false_grapple_on_distant_
     assert not any(a.kind == "move_mouse_relative" and abs(a.dx or 0) >= 1500 for a in ctx.controller.actions)
 
 
+def test_hilbert_hotel_supply_shop_not_skipped_when_choose_door_hud_visible(monkeypatch) -> None:
+    """Supply Shop room shows '选择一扇门' on entry and truncated '命值'/'补给，' labels; must run shop & ignore NPC on exit."""
+    import numpy as np
+
+    from sp_assistant.core.resolution import Rect
+
+    ctx = SPContext(project_root=PROJECT_ROOT, instance_id="99", dry_run=True)
+    ctx.dry_run = False
+    task = HilbertHotelTask(ctx)
+    blank = np.full((1080, 1920, 3), 25, dtype=np.uint8)
+
+    # 1. Truncated NPC label '补给，' is ignored once inside_shop_done=True (never mistaken for P1 exit door)
+    assert HilbertHotelTask.classify_door_label("补给，", inside_shop_done=False) == 1
+    assert HilbertHotelTask.classify_door_label("补给，", inside_shop_done=True) is None
+    assert HilbertHotelTask.classify_door_label("命值", inside_shop_done=False) is None
+
+    # 2. _clear_single_room MUST enter _handle_supply_shop_room even though top-left says '选择一扇门进入下一房间'
+    shop_called = False
+
+    def _ocr_shop_room(_img, rect):
+        if rect.x2 <= 400:
+            return [("选择一扇门进入下一房间", 0.98, Rect(82, 297, 299, 316))]
+        return [
+            ("选择一扇门进入下一房间", 0.98, Rect(82, 297, 299, 316)),
+            ("战斗", 0.96, Rect(975, 256, 1023, 283)),
+            ("补给，", 0.91, Rect(874, 306, 917, 332)),
+            ("命值", 0.90, Rect(1031, 358, 1076, 385)),
+        ]
+
+    def _fake_shop(_prefs):
+        nonlocal shop_called
+        shop_called = True
+        return True
+
+    monkeypatch.setattr(ctx.controller, "capture", lambda: blank)
+    monkeypatch.setattr(task, "_handle_card_selection_screens", lambda _prefs: 0)
+    monkeypatch.setattr(task, "_is_hotel_settled", lambda _img: False)
+    monkeypatch.setattr(ctx.vision, "ocr_rect", _ocr_shop_room)
+    monkeypatch.setattr(task, "_handle_supply_shop_room", _fake_shop)
+
+    outcome, inside_shop_done = task._clear_single_room([])
+    assert outcome == "cleared"
+    assert shop_called is True
+    assert inside_shop_done is True
+
+
+
